@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101418">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Next Stop EV — bornes rapides sur mon trajet</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{
+  --bg:#f4f5f7; --card:#ffffff; --ink:#14181d; --mute:#5d6875; --line:#dde1e6;
+  --accent:#1f5fd0; --tesla:#d3202f; --other:#1f5fd0; --unk:#7a8490;
+  --ok:#14853b; --mid:#b86400; --bad:#c62828; --chip:#e8ebef;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0e1216; --card:#181e25; --ink:#eef1f4; --mute:#98a3af; --line:#2a323c;
+  --accent:#6ea4ff; --tesla:#ff5a66; --other:#6ea4ff; --unk:#8a949f;
+  --ok:#4cc276; --mid:#f0a03c; --bad:#ff6b6b; --chip:#232b34;
+}
+.leaflet-tile{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.9)}
+.leaflet-container{background:#0e1216}
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);
+  font:15px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:var(--accent)}
+
+/* ---------- en-tête ---------- */
+header{background:var(--card);border-bottom:1px solid var(--line);padding:8px 10px 6px}
+.top{display:flex;align-items:center;gap:8px}
+.top h1{font-size:16px;margin:0;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top .rest{font-variant-numeric:tabular-nums;color:var(--mute);font-size:13px;white-space:nowrap}
+.ib{border:1px solid var(--line);background:var(--card);border-radius:9px;min-width:40px;height:36px;padding:0 9px;font-size:15px}
+.chips{display:flex;gap:6px;margin-top:7px;overflow-x:auto;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{border:1px solid var(--line);background:var(--chip);border-radius:99px;padding:5px 11px;font-size:13px;white-space:nowrap}
+.chip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+@media (prefers-color-scheme:dark){.chip[aria-pressed=true]{color:#0e1216}}
+.sep{flex:0 0 1px;background:var(--line);margin:3px 2px}
+#status{font-size:12.5px;color:var(--mute);margin-top:6px;min-height:17px}
+#status b{color:var(--ink);font-weight:600}
+#status .warn{color:var(--mid)}
+#status button{border:0;background:none;color:var(--accent);padding:0 0 0 6px;text-decoration:underline;font-size:12.5px}
+#simrow{display:none;align-items:center;gap:8px;margin-top:6px;font-size:12.5px;color:var(--mute)}
+#simrow input{flex:1}
+body.sim #simrow{display:flex}
+
+/* ---------- carte + liste ---------- */
+#main{flex:1;min-height:0;display:flex;flex-direction:column}
+#map{flex:0 0 40%;min-height:0;z-index:0}
+#list{flex:1;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;padding:8px 8px calc(16px + env(safe-area-inset-bottom))}
+body[data-view=map] #list{display:none}
+body[data-view=map] #map{flex:1}
+body[data-view=list] #map{display:none}
+@media (min-width:900px){
+  #main{flex-direction:row}
+  #map{flex:1;order:2}
+  #list{flex:0 0 430px}
+  body[data-view=map] #map,body[data-view=list] #list{flex:1}
+}
+.st{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--other);border-radius:10px;padding:9px 10px;margin-bottom:7px}
+.st.tesla{border-left-color:var(--tesla)}
+.st.sel{outline:2px solid var(--accent)}
+.st.past{opacity:.5}
+.r1{display:flex;gap:8px;align-items:baseline}
+.r1 .nm{flex:1;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.r1 .km{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.r2{display:flex;gap:8px;color:var(--mute);font-size:13px;margin-top:1px}
+.r2 .meta{flex:1;min-width:0}
+.r2 .eta{white-space:nowrap;font-variant-numeric:tabular-nums}
+.r3{display:flex;gap:6px;align-items:center;margin-top:7px;flex-wrap:wrap}
+.pill{border:1px solid var(--line);background:var(--chip);border-radius:99px;padding:4px 10px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.pill.ok{background:var(--ok);border-color:var(--ok);color:#fff}
+.pill.mid{background:var(--mid);border-color:var(--mid);color:#fff}
+.pill.bad{background:var(--bad);border-color:var(--bad);color:#fff}
+@media (prefers-color-scheme:dark){.pill.ok,.pill.mid,.pill.bad{color:#0e1216}}
+.pill small{font-weight:400;opacity:.85}
+.r3 a.lk{font-size:13px;padding:4px 6px;text-decoration:none;border-radius:8px}
+.r3 .sp{flex:1}
+.note{color:var(--mute);font-size:13px;padding:8px 4px}
+.empty{color:var(--mute);text-align:center;padding:30px 16px}
+.me{width:18px;height:18px;border-radius:50%;background:var(--accent);border:3px solid #fff;box-shadow:0 0 0 2px var(--accent)}
+.leaflet-popup-content{font:13px/1.35 system-ui,sans-serif;margin:10px 12px}
+
+/* ---------- réglages ---------- */
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);padding:0;width:min(520px,94vw);max-height:90vh}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+.dh{display:flex;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--card)}
+.dh h2{font-size:16px;margin:0;flex:1}
+.db{padding:6px 14px 16px}
+.db h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);margin:16px 0 6px}
+.db label{display:block;font-size:13px;color:var(--mute);margin:8px 0 3px}
+.db input[type=text],.db input[type=password],.db select{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg)}
+.db .row{display:flex;gap:8px;align-items:center}
+.db .row>*{flex:1}
+.db .chk{display:flex;gap:8px;align-items:center;margin:9px 0;color:var(--ink);font-size:14px}
+.db .chk input{width:18px;height:18px;flex:none}
+.db p{font-size:12.5px;color:var(--mute);margin:6px 0}
+.btn{border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:9px;padding:9px 12px;margin-top:10px}
+@media (prefers-color-scheme:dark){.btn{color:#0e1216}}
+.btn.sec{background:none;color:var(--accent)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body data-view="mix">
+
+<header>
+  <div class="top">
+    <h1 id="title">Bornes rapides</h1>
+    <span class="rest" id="rest"></span>
+    <button class="ib" id="bAvail" title="Actualiser l'occupation des prochaines bornes">⟳</button>
+    <button class="ib" id="bSet" title="Réglages">⚙</button>
+  </div>
+  <div class="chips" id="chips">
+    <button class="chip" data-view="mix">Mixte</button>
+    <button class="chip" data-view="map">Carte</button>
+    <button class="chip" data-view="list">Liste</button>
+    <span class="sep"></span>
+    <button class="chip" data-f="teslaOnly">Tesla seul</button>
+    <button class="chip" data-f="kw250">≥ 250 kW</button>
+    <button class="chip" data-f="hidePassed">Masquer dépassées</button>
+    <button class="chip" id="bCenter">Recentrer</button>
+    <span id="alts" style="display:contents"></span>
+  </div>
+  <div id="status">Chargement…</div>
+  <div id="simrow"><span id="simlbl">Position simulée</span><input type="range" id="sim" min="0" max="100" step="1" value="0"></div>
+</header>
+
+<div id="main">
+  <div id="map"></div>
+  <div id="list"><div class="empty">Chargement de l'itinéraire et des bornes…</div></div>
+</div>
+
+<dialog id="dlg">
+  <div class="dh"><h2>Réglages</h2><button class="ib" id="bClose">✕</button></div>
+  <div class="db">
+    <h3>Trajet</h3>
+    <label for="iFrom">Départ</label><input type="text" id="iFrom" autocomplete="off" placeholder="ville ou adresse">
+    <label for="iVia">Via (facultatif)</label><input type="text" id="iVia" autocomplete="off" placeholder="ville de passage">
+    <label for="iTo">Arrivée</label><input type="text" id="iTo" autocomplete="off" placeholder="ville ou adresse">
+    <label for="iCor">Largeur de recherche autour de l'itinéraire</label>
+    <select id="iCor"><option value="1.5">1,5 km</option><option value="3">3 km</option><option value="5">5 km</option></select>
+    <label for="iDet">Détour maximal (aller-retour depuis l'axe)</label>
+    <select id="iDet"><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="999">Sans limite</option></select>
+    <label class="chk"><input type="checkbox" id="iUnk"> Inclure les bornes CCS de puissance non renseignée</label>
+    <div class="row"><button class="btn" id="bReload">Recalculer le trajet et les bornes</button></div>
+    <div class="row"><button class="btn sec" id="bHere">Recalculer depuis ma position</button></div>
+
+    <h3>Occupation en direct (TomTom)</h3>
+    <label for="iKey">Clé d'API TomTom</label><input type="password" id="iKey" autocomplete="off" placeholder="collez votre clé ici">
+    <p>Le trajet, la clé et les bornes relevées restent dans ce navigateur (stockage local). La clé reste dans ce navigateur (stockage local) ; elle n'est envoyée qu'à api.tomtom.com. Après l'avoir saisie, touchez « Recalculer le trajet et les bornes » une fois pour associer les bornes TomTom.</p>
+    <label for="iAuto">Actualisation automatique (toutes les 10 min)</label>
+    <select id="iAuto"><option value="0">Désactivée (manuel uniquement)</option><option value="3">3 prochaines bornes</option><option value="5">5 prochaines bornes</option><option value="10">10 prochaines bornes</option></select>
+    <p id="ttCount"></p>
+
+    <h3>Position</h3>
+    <label class="chk"><input type="checkbox" id="iSim"> Simuler ma position avec un curseur (sans GPS)</label>
+    <label class="chk"><input type="checkbox" id="iWake"> Garder l'écran allumé</label>
+
+    <h3>Données</h3>
+    <p id="dataInfo"></p>
+    <p>Itinéraire : OSRM (serveur de démonstration). Bornes : contributeurs OpenStreetMap via Overpass, complétées par TomTom si une clé est saisie. Lieux : Nominatim. Les détours et heures d'arrivée sont des estimations hors trafic.</p>
+  </div>
+</dialog>
+
+<script>
+'use strict';
+/* =====================================================================
+   Bornes rapides sur mon trajet — page autonome (aucun serveur requis)
+   ===================================================================== */
+const OSRM = 'https://router.project-osrm.org';
+const OVERPASS = ['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://overpass.private.coffee/api/interpreter'];
+const NOMINATIM = 'https://nominatim.openstreetmap.org';
+const TOMTOM = 'https://api.tomtom.com/search/2';
+const LS_SET = 'bornes.v1.settings', LS_DATA = 'bornes.v1.data', LS_TT = 'bornes.v1.ttcount';
+const HPC = ['tesla','ionity','fastned','electra'];
+
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function lsGet(k){ try{ return JSON.parse(localStorage.getItem(k)) }catch(e){ return null } }
+function lsSet(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); return true }catch(e){ return false } }
+
+const S = Object.assign({
+  from:'', via:'', to:'', corridor:3, maxDetour:10,
+  teslaOnly:false, kw250:false, hidePassed:true, unknownPower:false,
+  ttKey:'', auto:5, view:'mix', sim:false, wake:false
+}, lsGet(LS_SET) || {});
+const saveS = () => lsSet(LS_SET, S);
+
+let D = null;        // données en cache : {key, places, routes:[{d,t,flat}], idx, stations:[], ts}
+let R = null;        // itinéraire actif : {pts:[[lat,lon]], cum:[m], dist, dur, speed}
+let pos = null;      // {lat,lon,acc,km,off,sim}
+let gps = 'wait';    // wait | ok | denied | error | absent | insecure
+let busy = '';       // message de chargement en cours
+let selId = null;
+let map, routeLine, pastLine, meMarker, markers = new Map(), markerLayer;
+
+/* ------------------------- géométrie ------------------------- */
+function hav(a, b){
+  const r = Math.PI/180, dla = (b[0]-a[0])*r, dlo = (b[1]-a[1])*r;
+  const h = Math.sin(dla/2)**2 + Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(dlo/2)**2;
+  return 12742000*Math.asin(Math.sqrt(h));
+}
+function buildRoute(rt){
+  const pts = []; for(let i=0;i<rt.flat.length;i+=2) pts.push([rt.flat[i], rt.flat[i+1]]);
+  const cum = new Float64Array(pts.length);
+  for(let i=1;i<pts.length;i++) cum[i] = cum[i-1] + hav(pts[i-1], pts[i]);
+  const dist = cum[cum.length-1] || 1;
+  return { pts, cum, dist, dur: rt.t, speed: dist/Math.max(1, rt.t) };
+}
+/* Projette un point sur l'itinéraire : km parcouru le long du tracé + écart latéral (km). */
+function project(lat, lon){
+  const P = R.pts, k = Math.cos(lat*Math.PI/180);
+  let best = Infinity, bi = 0, bt = 0;
+  for(let pass=0; pass<2 && best===Infinity; pass++){
+    for(let i=0;i<P.length-1;i++){
+      const ay = P[i][0]-lat, ax = (P[i][1]-lon)*k;
+      if(!pass && (ay>0.5||ay<-0.5||ax>0.5||ax<-0.5)) continue;
+      const by = P[i+1][0]-lat, bx = (P[i+1][1]-lon)*k;
+      const dx = bx-ax, dy = by-ay, l2 = dx*dx+dy*dy;
+      let t = l2 ? -(ax*dx+ay*dy)/l2 : 0; t = t<0?0:t>1?1:t;
+      const cx = ax+t*dx, cy = ay+t*dy, d2 = cx*cx+cy*cy;
+      if(d2<best){ best=d2; bi=i; bt=t; }
+    }
+  }
+  return { km:(R.cum[bi]+bt*(R.cum[bi+1]-R.cum[bi]))/1000, off:Math.sqrt(best)*111.2, i:bi };
+}
+function vertexAtKm(km){
+  const m = km*1000, c = R.cum; let lo = 0, hi = c.length-1;
+  while(lo<hi){ const mid=(lo+hi)>>1; if(c[mid]<m) lo=mid+1; else hi=mid; }
+  return lo;
+}
+function sampleRoute(stepM){
+  const out = [R.pts[0]]; let last = 0;
+  for(let i=1;i<R.pts.length;i++) if(R.cum[i]-last >= stepM){ out.push(R.pts[i]); last = R.cum[i]; }
+  const end = R.pts[R.pts.length-1]; if(out[out.length-1]!==end) out.push(end);
+  return out;
+}
+
+/* ------------------------- réseau ------------------------- */
+async function fetchJSON(url, opts={}, tries=2, timeout=70000){
+  let err;
+  for(let n=0;n<tries;n++){
+    const ac = new AbortController(), to = setTimeout(()=>ac.abort(), timeout);
+    try{
+      const r = await fetch(url, Object.assign({signal:ac.signal}, opts));
+      clearTimeout(to);
+      if(r.ok) return await r.json();
+      err = new Error('HTTP '+r.status); err.status = r.status;
+      if(r.status===400||r.status===401||r.status===403) break;
+    }catch(e){ clearTimeout(to); err = e; }
+    if(n<tries-1) await sleep(2500*(n+1));
+  }
+  throw err;
+}
+async function geocode(q){
+  q = q.trim();
+  const m = q.match(/^(-?\d+(?:\.\d+)?)\s*[,;]\s*(-?\d+(?:\.\d+)?)$/);
+  if(m) return [ +m[1], +m[2] ];
+  try{
+    const j = await fetchJSON(NOMINATIM+'/search?format=jsonv2&limit=1&accept-language=fr&q='+encodeURIComponent(q), {}, 1, 15000);
+    if(j && j[0]) return [ +j[0].lat, +j[0].lon ];
+  }catch(e){}
+  throw new Error('Lieu introuvable : « '+q+' »');
+}
+async function fetchRoutes(places){
+  const c = places.map(p => p[1].toFixed(5)+','+p[0].toFixed(5)).join(';');
+  const j = await fetchJSON(OSRM+'/route/v1/driving/'+c+'?overview=full&geometries=geojson&steps=false&alternatives='+(places.length===2?'true':'false'));
+  if(j.code!=='Ok' || !j.routes?.length) throw new Error('Itinéraire introuvable');
+  return j.routes.map(r => ({ d:r.distance, t:r.duration,
+    flat: r.geometry.coordinates.flatMap(c => [ Math.round(c[1]*1e5)/1e5, Math.round(c[0]*1e5)/1e5 ]) }));
+}
+
+/* ------------------------- bornes : OpenStreetMap ------------------------- */
+function parseKw(v){
+  let max = 0; const re = /(\d+(?:[.,]\d+)?)\s*(kva|kw|w)?/gi; let m;
+  while((m = re.exec(String(v)))){
+    let n = parseFloat(m[1].replace(',','.')); const u = (m[2]||'').toLowerCase();
+    if(u==='w' || (!u && n>1000)) n /= 1000;
+    if(n>max && n<1000) max = n;
+  }
+  return max;
+}
+const num = v => { const n = parseInt(v,10); return isFinite(n)&&n>0 ? n : 0 };
+function opKey(s){
+  s = String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+  for(const k of ['tesla','ionity','fastned','electra','total','allego','shell','engie','vianeo','powerdot','power dot','lidl','zunder','atlante','izivia','freshmile','bp','aral','eni','plenitude','e-vadea','evadea','carrefour','leclerc','avia','q8','luminus','enbw','aldi','mcdonald'])
+    if(s.includes(k)) return k.replace(/[^a-z0-9]/g,'');
+  return (s.match(/[a-z0-9]+/)||[''])[0];
+}
+function parseOSM(el){
+  const t = el.tags || {};
+  const lat = el.lat ?? el.center?.lat, lon = el.lon ?? el.center?.lon;
+  if(lat==null || lon==null) return null;
+  if(/^(private|no|customers)$/.test(t.access||'')) return null;
+  const txt = [t.brand,t.operator,t.network,t.name].filter(Boolean).join(' ');
+  const keys = Object.keys(t);
+  const hasCcs = (('socket:type2_combo' in t) && t['socket:type2_combo']!=='no') || ('socket:tesla_supercharger_ccs' in t);
+  const hasTeslaSock = keys.some(k => /^socket:tesla_supercharger/.test(k));
+  const tesla = /tesla/i.test(txt) && (hasCcs || hasTeslaSock || /supercharge/i.test(txt)) || hasTeslaSock;
+  if(!tesla && !hasCcs) return null;
+  let kw = 0;
+  for(const k of keys)
+    if(/^socket:(type2_combo|tesla_supercharger|tesla_supercharger_ccs):output$/.test(k) || k==='charging_station:output')
+      kw = Math.max(kw, parseKw(t[k]));
+  const stalls = Math.max(num(t.capacity), num(t['socket:type2_combo']), num(t['socket:tesla_supercharger']), num(t['socket:tesla_supercharger_ccs']));
+  const op = t.brand || t.operator || t.network || (tesla ? 'Tesla Supercharger' : '');
+  return { id:'o'+el.type[0]+el.id, lat, lon, op: tesla && !/tesla/i.test(op) ? 'Tesla Supercharger' : op,
+           ok: tesla ? 'tesla' : opKey(op), name: t.name||'', place: t['addr:city']||'', kw: Math.round(kw), stalls, tesla, tt:[] };
+}
+async function fetchOSM(){
+  const line = sampleRoute(1000), per = 110, out = new Map(); let missed = 0;
+  const n = Math.ceil((line.length-1)/per);
+  let ep = 0;
+  for(let c=0;c<n;c++){
+    setBusy(`Bornes OpenStreetMap… tronçon ${c+1}/${n} (peut prendre 1 à 2 min par tronçon)`);
+    const seg = line.slice(c*per, c*per+per+1);
+    if(seg.length<2) break;
+    const q = `[out:json][timeout:90];nwr["amenity"="charging_station"](around:${Math.round(S.corridor*1000)},${seg.map(p=>p[0].toFixed(4)+','+p[1].toFixed(4)).join(',')});out center tags;`;
+    let j = null, lastErr;
+    for(let k=0;k<OVERPASS.length && !j;k++){
+      try{ j = await fetchJSON(OVERPASS[(ep+k)%OVERPASS.length], {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'data='+encodeURIComponent(q)}, 1, 125000); ep = (ep+k)%OVERPASS.length; }
+      catch(e){ lastErr = e; }
+    }
+    if(!j){ missed++; console.warn('Overpass', lastErr); continue; }
+    for(const el of j.elements||[]){ const s = parseOSM(el); if(s) out.set(s.id, s); }
+    await sleep(700);
+  }
+  return { list:[...out.values()], missed, n };
+}
+/* Regroupe les bornes d'un même opérateur à moins de 120 m (une entrée par site). */
+function cluster(list, radius=120){
+  const sites = [];
+  for(const s of list){
+    const hit = sites.find(c => c.ok===s.ok && hav([c.lat,c.lon],[s.lat,s.lon])<radius);
+    if(hit){
+      hit._n++; hit._sum += s.stalls||1; hit._max = Math.max(hit._max, s.stalls);
+      hit.kw = Math.max(hit.kw, s.kw); hit.name = hit.name||s.name; hit.place = hit.place||s.place;
+      for(const id of s.tt||[]) if(!hit.tt.includes(id)) hit.tt.push(id);
+    } else sites.push(Object.assign({_n:1,_sum:s.stalls||1,_max:s.stalls}, s));
+  }
+  for(const c of sites){ c.stalls = c._n>1 ? Math.max(c._sum, c._max) : c.stalls; delete c._n; delete c._sum; delete c._max; }
+  return sites;
+}
+
+/* ------------------------- bornes : TomTom (clé facultative) ------------------------- */
+function ttBump(n=1){ const m = new Date().toISOString().slice(0,7); const c = lsGet(LS_TT)||{}; if(c.m!==m){ c.m=m; c.n=0; } c.n += n; lsSet(LS_TT,c); return c.n; }
+function ttErr(e){ return e.status===403||e.status===401 ? 'clé TomTom refusée' : e.status===429 ? 'quota TomTom atteint' : 'TomTom injoignable ('+(e.message||'?')+')'; }
+async function fetchTomTom(){
+  const pts = sampleRoute(20000), out = new Map();
+  for(let i=0;i<pts.length;i++){
+    setBusy(`Bornes TomTom… ${i+1}/${pts.length}`);
+    const u = `${TOMTOM}/categorySearch/${encodeURIComponent('electric vehicle station')}.json?key=${encodeURIComponent(S.ttKey)}&lat=${pts[i][0].toFixed(4)}&lon=${pts[i][1].toFixed(4)}&radius=12000&limit=100&minPowerKW=150`;
+    const j = await fetchJSON(u, {}, 2, 20000); ttBump();
+    for(const r of j.results||[]){
+      if(!r.position || out.has(r.id)) continue;
+      const cs = (r.chargingPark?.connectors||[]).filter(c => (c.ratedPowerKW||0)>=50);
+      const brand = r.poi?.brands?.[0]?.name || '', name = r.poi?.name || '';
+      const tesla = /tesla/i.test(brand+' '+name) || cs.some(c=>/tesla/i.test(c.connectorType||''));
+      const ccs = cs.some(c=>/ccs|combo/i.test(c.connectorType||''));
+      if(!tesla && !ccs) continue;
+      const kw = Math.max(0, ...cs.filter(c=>tesla||/ccs|combo|tesla/i.test(c.connectorType||'')).map(c=>c.ratedPowerKW||0));
+      const av = r.dataSources?.chargingAvailability?.id;
+      out.set(r.id, { id:'t'+r.id, lat:r.position.lat, lon:r.position.lon, op: brand||name, ok: tesla?'tesla':opKey(brand||name),
+        name, place: r.address?.municipality||'', kw:Math.round(kw), stalls:0, tesla, tt: av?[av]:[] });
+    }
+    await sleep(260);
+  }
+  return cluster([...out.values()], 80);
+}
+/* Fusionne TomTom dans la liste OSM : même site (< 150 m, même opérateur ou opérateur inconnu) => on garde OSM et on y attache l'identifiant d'occupation. */
+function mergeTT(osm, tts){
+  for(const t of tts){
+    let best = null, bd = 150;
+    for(const o of osm){
+      const d = hav([o.lat,o.lon],[t.lat,t.lon]);
+      if(d<bd && (o.ok===t.ok || !o.ok || !t.ok)){ bd = d; best = o; }
+    }
+    if(best){
+      for(const id of t.tt) if(!best.tt.includes(id)) best.tt.push(id);
+      if(!best.kw) best.kw = t.kw; if(!best.op) { best.op = t.op; best.ok = t.ok; }
+      if(!best.place) best.place = t.place; if(!best.name) best.name = t.name;
+    } else osm.push(t);
+  }
+  return osm;
+}
+async function fetchAvail(s){
+  const a = {a:0, occ:0, unk:0, oos:0, t:0, ts:Date.now()};
+  for(const id of s.tt.slice(0,3)){
+    const j = await fetchJSON(`${TOMTOM}/chargingAvailability.json?key=${encodeURIComponent(S.ttKey)}&chargingAvailability=${encodeURIComponent(id)}&minPowerKW=100`, {}, 1, 15000);
+    ttBump();
+    for(const c of j.connectors||[]){
+      const lv = (c.availability?.perPowerLevel||[]).filter(p => (p.powerKW||0)>=100);
+      const src = lv.length ? lv : (c.availability?.current ? [c.availability.current] : []);
+      for(const p of src){
+        const av=p.available||0, oc=(p.occupied||0)+(p.reserved||0), un=p.unknown||0, oo=p.outOfService||0;
+        a.a+=av; a.occ+=oc; a.unk+=un; a.oos+=oo; a.t+=av+oc+un+oo;
+      }
+    }
+  }
+  s.av = a; if(!s.stalls && a.t) s.stalls = a.t;
+  return a;
+}
+
+/* ------------------------- détour réel (OSRM table) ------------------------- */
+async function computeDetours(list){
+  let B = 30, done = 0, fails = 0;
+  for(let o=0;o<list.length;){
+    setBusy(`Calcul des détours… ${Math.min(o+B,list.length)}/${list.length}`);
+    const part = list.slice(o, o+B), cs = [];
+    for(const s of part){
+      cs.push(R.pts[vertexAtKm(Math.max(0, s.km-8))], [s.lat,s.lon], R.pts[vertexAtKm(Math.min(R.dist/1000, s.km+8))]);
+    }
+    try{
+      const j = await fetchJSON(OSRM+'/table/v1/driving/'+cs.map(c=>c[1].toFixed(5)+','+c[0].toFixed(5)).join(';')+'?annotations=duration,distance', {}, 2, 40000);
+      if(j.code!=='Ok') throw new Error(j.code);
+      part.forEach((s,i) => {
+        const A=3*i, M=A+1, Z=A+2, du=j.durations, di=j.distances||[];
+        const t = du[A]?.[M]+du[M]?.[Z]-du[A]?.[Z];
+        if(isFinite(t)){ s.dMin = Math.max(0, t/60); const d = di[A]?.[M]+di[M]?.[Z]-di[A]?.[Z]; s.dKm = isFinite(d) ? Math.max(0,d/1000) : null; done++; }
+      });
+      o += B;
+    }catch(e){
+      if(B>8){ B = 8; } else { fails++; o += B; if(fails>=3) break; }
+    }
+    await sleep(1100);
+  }
+  return done;
+}
+
+/* ------------------------- chargement complet ------------------------- */
+function setBusy(m){ busy = m; renderStatus(); }
+function routeKey(){ return [S.from,S.via,S.to,S.corridor,S.unknownPower?1:0,S.ttKey?1:0].join('|').toLowerCase(); }
+function saveD(){
+  if(!D) return;
+  if(!lsSet(LS_DATA, D)){ const slim = Object.assign({}, D, {routes:[D.routes[D.idx]], idx:0}); lsSet(LS_DATA, slim); }
+}
+async function loadAll(force){
+  if(!S.from || !S.to){
+    $('list').innerHTML = '<div class="empty">Indiquez votre départ et votre arrivée pour afficher les bornes rapides du trajet.<br><br><button class="btn" id="bStart">Saisir mon trajet</button><br><br><small>Votre trajet et vos réglages restent dans ce navigateur (stockage local) ; ils ne sont enregistrés sur aucun serveur.</small></div>';
+    renderStatus(''); openSettings(); return;
+  }
+  try{
+    const cached = lsGet(LS_DATA);
+    if(!force && cached && cached.key===routeKey() && cached.routes?.length){
+      D = cached; setRoute(D.idx||0); renderAll(); fitAll(); if(D.partial) renderStatus('⚠ Liste de bornes incomplète — relancez ⚙ → Recalculer'); enrichPlaces(); return;
+    }
+    setBusy('Recherche des lieux…');
+    const names = [S.from, ...(S.via.trim()?[S.via]:[]), S.to], places = [];
+    for(const n of names){ places.push(await geocode(n)); await sleep(300); }
+    setBusy('Calcul de l\'itinéraire…');
+    const routes = await fetchRoutes(places);
+    D = { key:routeKey(), places, routes, idx:0, stations:[], ts:Date.now() };
+    setRoute(0); renderAll(); fitAll();
+    await loadStations();
+  }catch(e){
+    console.error(e); busy = ''; renderStatus('⚠ '+(e.message||e));
+    if(!D) $('list').innerHTML = `<div class="empty">Impossible de charger le trajet.<br>${esc(e.message||e)}<br><br>Vérifiez la connexion puis touchez ⚙ → Recalculer.</div>`;
+  }
+}
+async function loadStations(){
+  let warn = '';
+  try{
+    const osm = await fetchOSM();
+    let st = cluster(osm.list);
+    if(osm.missed) warn = osm.missed===osm.n ? 'OpenStreetMap (Overpass) ne répond pas' : `OpenStreetMap incomplet (${osm.missed} tronçon${osm.missed>1?'s':''} sur ${osm.n} sans réponse) — relancez « Recalculer » plus tard`;
+    if(S.ttKey){
+      try{ st = mergeTT(st, await fetchTomTom()); }
+      catch(e){ warn = (warn?warn+' ; ':'')+ttErr(e)+' — bornes OpenStreetMap seules'; }
+    }
+    st = st.filter(s => s.kw>=150 || (!s.kw && (HPC.includes(s.ok) || S.unknownPower)));
+    for(const s of st){ const p = project(s.lat, s.lon); s.km = p.km; s.off = p.off; }
+    st = st.filter(s => s.off <= S.corridor+0.3).sort((a,b)=>a.km-b.km);
+    D.stations = st; D.ts = Date.now(); renderAll();
+    const n = await computeDetours(st);
+    if(!n && st.length) warn = warn || 'détours non calculés (serveur OSRM indisponible) — tri par distance à l\'axe';
+    D.partial = !!osm.missed; saveD(); busy = ''; renderAll(); renderStatus(warn ? '⚠ '+warn : '');
+    enrichPlaces();
+    if(S.ttKey) refreshAvail(false);
+  }catch(e){ console.error(e); busy = ''; renderAll(); renderStatus('⚠ '+(e.message||e)); }
+}
+function setRoute(i){
+  D.idx = i; R = buildRoute(D.routes[i]);
+  if(pos){ const p = project(pos.lat,pos.lon); pos.km = p.km; pos.off = p.off; }
+  $('sim').max = Math.round(R.dist/1000);
+  drawRoute();
+}
+/* Nom de commune des bornes sans localité (1 requête/s, mis en cache). */
+let enriching = false;
+async function enrichPlaces(){
+  if(enriching || !D) return; enriching = true;
+  try{
+    let n = 0;
+    for(const s of visible().concat(D.stations)){
+      if(s.place || s._noPlace) continue;
+      try{
+        const j = await fetchJSON(`${NOMINATIM}/reverse?format=jsonv2&zoom=13&accept-language=fr&lat=${s.lat.toFixed(5)}&lon=${s.lon.toFixed(5)}`, {}, 1, 12000);
+        const a = j.address||{}; s.place = a.village||a.town||a.city||a.municipality||a.hamlet||a.suburb||''; if(!s.place) s._noPlace = 1;
+      }catch(e){ break; }
+      if(++n%8===0){ saveD(); renderList(); }
+      await sleep(1300);
+    }
+    if(n){ saveD(); renderList(); }
+  } finally { enriching = false; }
+}
+
+/* ------------------------- occupation ------------------------- */
+let lastAuto = 0, refreshing = false;
+function ahead(n){ const k = pos ? pos.km-0.5 : -1; return visible().filter(s => s.km>=k && s.tt.length).slice(0,n); }
+async function refreshAvail(auto){
+  if(refreshing || !D) return;
+  if(!S.ttKey){ if(!auto){ openSettings(); renderStatus('Saisissez une clé TomTom pour l\'occupation en direct.'); } return; }
+  const list = ahead(auto ? S.auto : 10).filter(s => !s.av || Date.now()-s.av.ts > (auto?8:1)*60000);
+  if(!list.length){ if(!auto) renderStatus(ahead(1).length ? 'Occupation déjà à jour.' : 'Aucune borne à venir n\'a de donnée d\'occupation TomTom.'); return; }
+  refreshing = true; lastAuto = Date.now();
+  let err = '';
+  for(const s of list){
+    try{ await fetchAvail(s); updateItem(s); }catch(e){ err = ttErr(e); if(e.status) break; }
+    await sleep(250);
+  }
+  refreshing = false; saveD(); renderStatus(err ? '⚠ '+err : '');
+}
+setInterval(() => {
+  if(document.visibilityState==='visible' && S.ttKey && S.auto>0 && !busy && Date.now()-lastAuto > 10*60000) refreshAvail(true);
+  renderList(true);
+}, 60000);
+
+/* ------------------------- position ------------------------- */
+function setPos(lat, lon, acc, sim){
+  if(!R){ pos = {lat,lon,acc,km:0,off:0,sim}; return; }
+  const p = project(lat, lon);
+  pos = { lat, lon, acc, km:p.km, off:p.off, sim:!!sim };
+  drawMe(); renderHeader(); renderStatus(); renderList(true);
+}
+function startGPS(){
+  if(!('geolocation' in navigator)){ gps = 'absent'; return; }
+  if(!window.isSecureContext){ gps = 'insecure'; return; }
+  navigator.geolocation.watchPosition(
+    p => { gps = 'ok'; if(!S.sim) setPos(p.coords.latitude, p.coords.longitude, p.coords.accuracy, false); },
+    e => { gps = e.code===1 ? 'denied' : (gps==='ok' ? 'ok' : 'error'); renderStatus(); },
+    { enableHighAccuracy:true, maximumAge:5000, timeout:30000 });
+}
+let wakeLock = null;
+async function applyWake(){
+  try{
+    if(S.wake && 'wakeLock' in navigator && document.visibilityState==='visible'){ wakeLock = await navigator.wakeLock.request('screen'); }
+    else if(!S.wake && wakeLock){ await wakeLock.release(); wakeLock = null; }
+  }catch(e){}
+}
+document.addEventListener('visibilitychange', applyWake);
+
+/* ------------------------- affichage ------------------------- */
+const fmtKm = k => k<10 ? k.toFixed(1).replace('.',',')+' km' : Math.round(k)+' km';
+function fmtDur(sec){ const m = Math.round(sec/60); return m<60 ? m+' min' : Math.floor(m/60)+' h '+String(m%60).padStart(2,'0'); }
+function fmtAge(ts){ const m = Math.round((Date.now()-ts)/60000); return m<1 ? 'à l\'instant' : 'il y a '+m+' min'; }
+function passes(s){
+  if(S.teslaOnly && !s.tesla) return false;
+  if(S.kw250 && s.kw<250) return false;
+  if(s.dMin!=null && s.dMin > S.maxDetour) return false;
+  return true;
+}
+function visible(){
+  if(!D) return [];
+  const k = pos ? pos.km-0.5 : -Infinity;
+  return D.stations.filter(s => passes(s) && !(S.hidePassed && s.km<k));
+}
+function availPill(s){
+  if(s.av){
+    const a = s.av, known = a.a+a.occ;
+    if(!known) return `<button class="pill" data-av="${s.id}">État inconnu <small>· ${fmtAge(a.ts)}</small></button>`;
+    const cls = a.a===0 ? 'bad' : a.a/Math.max(1,a.t) >= 0.4 ? 'ok' : 'mid';
+    return `<button class="pill ${cls}" data-av="${s.id}">${a.a}/${a.t} libres <small>· ${fmtAge(a.ts)}</small></button>`;
+  }
+  if(s.tt.length && S.ttKey) return `<button class="pill" data-av="${s.id}">Occupation ?</button>`;
+  return '';
+}
+const gmPlace = s => `https://www.google.com/maps/search/${encodeURIComponent(s.tesla ? 'Tesla Supercharger' : (s.op||'borne de recharge')+' recharge')}/@${s.lat.toFixed(5)},${s.lon.toFixed(5)},17z`;
+const gmDir = s => `https://www.google.com/maps/dir/?api=1&destination=${s.lat.toFixed(6)},${s.lon.toFixed(6)}&travelmode=driving`;
+function title(s){ return (s.tesla ? 'Tesla' : (s.op||'Borne rapide')) + (s.place ? ' · '+s.place : ''); }
+function meta(s){
+  const m = [ s.kw ? s.kw+' kW' : 'puissance ?' ];
+  if(s.stalls) m.push(s.stalls+' bornes');
+  m.push(s.dMin!=null ? (s.dMin<1.5 ? 'sur l\'axe' : '+'+Math.round(s.dMin)+' min de détour') : 'à '+fmtKm(s.off)+' de l\'axe');
+  return m.join(' · ');
+}
+function distTxt(s){
+  if(!pos) return ['km '+Math.round(s.km), ''];
+  const d = s.km-pos.km;
+  return d>=-0.5 ? ['dans '+fmtKm(Math.max(0,d)), '≈ '+fmtDur(Math.max(0,d)*1000/R.speed)] : ['dépassée', fmtKm(-d)+' derrière'];
+}
+function itemHTML(s){
+  const [d, e] = distTxt(s), past = pos && s.km < pos.km-0.5;
+  const sub = s.name && !title(s).toLowerCase().includes(s.name.toLowerCase()) ? esc(s.name)+' — ' : '';
+  return `<div class="st${s.tesla?' tesla':''}${past?' past':''}${s.id===selId?' sel':''}" data-id="${s.id}">
+    <div class="r1"><span class="nm">${esc(title(s))}</span><span class="km">${d}</span></div>
+    <div class="r2"><span class="meta">${sub}${esc(meta(s))}</span><span class="eta">${e}</span></div>
+    <div class="r3">${availPill(s)}<span class="sp"></span><a class="lk" href="${gmPlace(s)}" target="_blank" rel="noopener">Fiche Maps ↗</a><a class="lk" href="${gmDir(s)}" target="_blank" rel="noopener">Y aller ↗</a></div>
+  </div>`;
+}
+let lastListAt = 0, lastListKm = -1;
+function renderList(soft){
+  if(!D || !R) return;
+  if(soft && pos && Math.abs(pos.km-lastListKm)<0.3 && Date.now()-lastListAt<55000) return;
+  lastListAt = Date.now(); lastListKm = pos ? pos.km : -1;
+  const v = visible(), el = $('list'), top = el.scrollTop;
+  if(!D.stations.length){ el.innerHTML = `<div class="empty">${busy ? 'Recherche des bornes le long du trajet…' : 'Aucune borne trouvée. Élargissez la recherche dans ⚙.'}</div>`; return; }
+  const hid = D.stations.filter(s => s.dMin!=null && s.dMin>S.maxDetour && (!S.teslaOnly||s.tesla) && (!S.kw250||s.kw>=250)).length;
+  el.innerHTML = (v.map(itemHTML).join('') || '<div class="empty">Aucune borne ne correspond aux filtres.</div>')
+    + (hid ? `<div class="note">${hid} borne${hid>1?'s':''} masquée${hid>1?'s':''} : détour de plus de ${S.maxDetour} min (souvent une aire accessible seulement dans l'autre sens). Réglable dans ⚙.</div>` : '');
+  el.scrollTop = top;
+  syncMarkers(v);
+}
+function updateItem(s){
+  const el = document.querySelector(`.st[data-id="${CSS.escape(s.id)}"]`);
+  if(el) el.outerHTML = itemHTML(s);
+  styleMarker(s); 
+}
+function renderHeader(){
+  const names = [S.from, S.to].map(n => /^-?\d+\.\d+\s*,/.test(n) ? 'Ma position' : n.split(',')[0].trim());
+  $('title').textContent = S.from && S.to ? names[0]+' → '+names[1] : 'Next Stop EV';
+  if(R){
+    const tot = R.dist/1000;
+    $('rest').textContent = pos && pos.off<5 ? 'reste '+Math.round(Math.max(0,tot-pos.km))+' km' : Math.round(tot)+' km · '+fmtDur(R.dur);
+  }
+  document.querySelectorAll('#chips [data-view]').forEach(b => b.setAttribute('aria-pressed', b.dataset.view===S.view));
+  document.querySelectorAll('#chips [data-f]').forEach(b => b.setAttribute('aria-pressed', !!S[b.dataset.f]));
+  document.body.dataset.view = S.view;
+  document.body.classList.toggle('sim', !!S.sim);
+  $('alts').innerHTML = D && D.routes.length>1 ? '<span class="sep"></span>'+D.routes.map((r,i)=>`<button class="chip" data-alt="${i}" aria-pressed="${i===D.idx}">Itin. ${i+1} · ${Math.round(r.d/1000)} km</button>`).join('') : '';
+}
+function renderStatus(msg){
+  const el = $('status');
+  if(msg!==undefined) renderStatus.msg = msg;
+  if(busy){ el.innerHTML = '⏳ '+esc(busy); return; }
+  const parts = [];
+  if(renderStatus.msg) parts.push('<span class="warn">'+esc(renderStatus.msg)+'</span>');
+  if(S.sim) parts.push('Position simulée');
+  else if(gps==='ok' && pos){
+    if(pos.off>5) parts.push(`<span class="warn">À ${fmtKm(pos.off)} de l'itinéraire</span><button id="bHere2">Recalculer d'ici</button>`);
+    else parts.push('GPS actif (± '+Math.round(pos.acc||0)+' m)');
+  }
+  else if(gps==='denied') parts.push('<span class="warn">Localisation refusée</span> — autorisez-la pour ce site, ou activez la simulation dans ⚙');
+  else if(gps==='insecure') parts.push('<span class="warn">GPS indisponible : la page doit être ouverte en https</span>');
+  else if(gps==='absent') parts.push('<span class="warn">Pas de GPS sur cet appareil</span>');
+  else if(gps==='error') parts.push('<span class="warn">Position GPS introuvable pour l\'instant</span>');
+  else parts.push('En attente du GPS…');
+  if(D){ const v = visible(); parts.push('<b>'+v.length+'</b> borne'+(v.length>1?'s':'')+(pos?' à venir':'')); }
+  el.innerHTML = parts.join(' · ');
+}
+function renderAll(){ renderHeader(); renderStatus(); renderList(); }
+
+/* ------------------------- carte ------------------------- */
+function initMap(){
+  map = L.map('map', { preferCanvas:true, zoomControl:false }).setView([47.5, 6], 5);
+  L.control.zoom({position:'bottomright'}).addTo(map);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom:19, attribution:'© contributeurs <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
+  markerLayer = L.layerGroup().addTo(map);
+}
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+function drawRoute(){
+  if(routeLine) routeLine.remove(); if(pastLine) pastLine.remove();
+  routeLine = L.polyline(R.pts, { color:css('--accent'), weight:5, opacity:.75 }).addTo(map);
+  pastLine = L.polyline([], { color:css('--unk'), weight:5, opacity:.9 }).addTo(map);
+  drawMe();
+}
+function drawMe(){
+  if(!pos || !map) return;
+  if(!meMarker) meMarker = L.marker([pos.lat,pos.lon], { icon:L.divIcon({className:'', html:'<div class="me"></div>', iconSize:[18,18], iconAnchor:[9,9]}), zIndexOffset:1000, interactive:false }).addTo(map);
+  else meMarker.setLatLng([pos.lat,pos.lon]);
+  if(pastLine && R) pastLine.setLatLngs(pos.off<5 ? R.pts.slice(0, vertexAtKm(pos.km)+1) : []);
+}
+function markerStyle(s){
+  const a = s.av, known = a ? a.a+a.occ : 0;
+  const fill = !a || !known ? css(s.tesla?'--tesla':'--other') : a.a===0 ? css('--bad') : a.a/Math.max(1,a.t)>=0.4 ? css('--ok') : css('--mid');
+  return { radius: s.id===selId ? 11 : 8, color: css(s.tesla?'--tesla':'--other'), weight: 3, fillColor: fill, fillOpacity: a&&known ? 1 : .55 };
+}
+function popupHTML(s){
+  const [d,e] = distTxt(s);
+  return `<b>${esc(title(s))}</b><br>${esc(meta(s))}<br>${d}${e?' · '+e:''}${s.av && (s.av.a+s.av.occ) ? `<br><b>${s.av.a}/${s.av.t} libres</b> (${fmtAge(s.av.ts)})`:''}<br><a href="${gmPlace(s)}" target="_blank" rel="noopener">Fiche Google Maps ↗</a> · <a href="${gmDir(s)}" target="_blank" rel="noopener">Y aller ↗</a>`;
+}
+function syncMarkers(v){
+  const keep = new Set(v.map(s=>s.id));
+  for(const [id,m] of markers) if(!keep.has(id)){ m.remove(); markers.delete(id); }
+  for(const s of v){
+    let m = markers.get(s.id);
+    if(!m){
+      m = L.circleMarker([s.lat,s.lon], markerStyle(s)).addTo(markerLayer);
+      m.bindPopup(() => popupHTML(byId(s.id)||s));
+      m.on('click', () => select(s.id, false));
+      markers.set(s.id, m);
+    } else m.setStyle(markerStyle(s));
+  }
+}
+function styleMarker(s){ const m = markers.get(s.id); if(m) m.setStyle(markerStyle(s)); }
+const byId = id => D?.stations.find(s => s.id===id);
+function select(id, fromList){
+  const prev = selId; selId = id;
+  const s = byId(id); if(!s) return;
+  if(prev && prev!==id){ const p = byId(prev); if(p) styleMarker(p); }
+  styleMarker(s);
+  document.querySelectorAll('.st.sel').forEach(e => e.classList.remove('sel'));
+  const el = document.querySelector(`.st[data-id="${CSS.escape(id)}"]`);
+  if(el){ el.classList.add('sel'); if(!fromList) el.scrollIntoView({block:'nearest'}); }
+  if(fromList){
+    if(S.view==='list'){ S.view = 'mix'; saveS(); renderHeader(); map.invalidateSize(); }
+    map.setView([s.lat,s.lon], Math.max(map.getZoom(), 12));
+    markers.get(id)?.openPopup();
+  }
+}
+function fitAll(){ if(routeLine) map.fitBounds(routeLine.getBounds(), {padding:[20,20]}); }
+function recenter(){
+  if(!R) return;
+  if(!pos || pos.off>5){ fitAll(); return; }
+  const next = visible().filter(s => s.km>=pos.km).slice(0,4);
+  const b = L.latLngBounds([[pos.lat,pos.lon]]); next.forEach(s => b.extend([s.lat,s.lon]));
+  if(next.length) map.fitBounds(b, {padding:[40,40], maxZoom:12}); else map.setView([pos.lat,pos.lon], 11);
+}
+
+/* ------------------------- interactions ------------------------- */
+$('chips').addEventListener('click', e => {
+  const b = e.target.closest('button'); if(!b) return;
+  if(b.dataset.view){ S.view = b.dataset.view; saveS(); renderHeader(); setTimeout(()=>map.invalidateSize(), 50); }
+  else if(b.dataset.f){ S[b.dataset.f] = !S[b.dataset.f]; saveS(); renderAll(); }
+  else if(b.id==='bCenter'){ if(S.view==='list'){ S.view='mix'; saveS(); renderHeader(); map.invalidateSize(); } recenter(); }
+  else if(b.dataset.alt!==undefined && !busy){ const i = +b.dataset.alt; if(i!==D.idx){ setRoute(i); D.stations = []; markers.forEach(m=>m.remove()); markers.clear(); renderAll(); fitAll(); loadStations(); } }
+});
+$('list').addEventListener('click', async e => {
+  const p = e.target.closest('[data-av]');
+  if(p){ const s = byId(p.dataset.av); if(s && S.ttKey && s.tt.length){ p.textContent = '…'; try{ await fetchAvail(s); saveD(); }catch(err){ renderStatus('⚠ '+ttErr(err)); } updateItem(s); } return; }
+  if(e.target.closest('a')) return;
+  if(e.target.id==='bStart'){ openSettings(); return; }
+  const it = e.target.closest('.st'); if(it) select(it.dataset.id, true);
+});
+$('status').addEventListener('click', e => { if(e.target.id==='bHere2') fromHere(); });
+$('bAvail').addEventListener('click', () => refreshAvail(false));
+$('sim').addEventListener('input', e => {
+  if(!R) return; const i = vertexAtKm(+e.target.value), p = R.pts[i];
+  $('simlbl').textContent = 'Position simulée : km '+e.target.value; setPos(p[0], p[1], 0, true);
+});
+function openSettings(){
+  $('iFrom').value = S.from; $('iVia').value = S.via; $('iTo').value = S.to; $('iCor').value = S.corridor; $('iDet').value = S.maxDetour;
+  $('iUnk').checked = S.unknownPower; $('iKey').value = S.ttKey; $('iAuto').value = S.auto; $('iSim').checked = S.sim; $('iWake').checked = S.wake;
+  const c = lsGet(LS_TT); $('ttCount').textContent = 'Requêtes TomTom envoyées ce mois-ci depuis cet appareil : '+(c && c.m===new Date().toISOString().slice(0,7) ? c.n : 0)+'.';
+  $('dataInfo').textContent = D ? `${D.stations.length} bornes en mémoire, relevées le ${new Date(D.ts).toLocaleString()}.` : 'Aucune donnée en mémoire.';
+  $('dlg').showModal();
+}
+function readSettings(){
+  S.from = $('iFrom').value.trim() || S.from; S.via = $('iVia').value.trim(); S.to = $('iTo').value.trim() || S.to;
+  S.corridor = +$('iCor').value; S.maxDetour = +$('iDet').value; S.unknownPower = $('iUnk').checked;
+  S.ttKey = $('iKey').value.trim(); S.auto = +$('iAuto').value; S.sim = $('iSim').checked; S.wake = $('iWake').checked;
+  saveS(); applyWake();
+}
+function closeSettings(noLoad){ readSettings(); $('dlg').close(); if(!S.sim && pos?.sim) pos = null; renderAll(); if(noLoad!==true && !D && !busy && S.from && S.to) loadAll(false); }
+$('bSet').addEventListener('click', openSettings);
+$('bClose').addEventListener('click', closeSettings);
+$('dlg').addEventListener('cancel', e => { e.preventDefault(); closeSettings(); });
+function resetData(){ D = null; R = null; markers.forEach(m=>m.remove()); markers.clear(); selId = null; }
+$('bReload').addEventListener('click', () => { if(busy) return; closeSettings(true); if(!S.from || !S.to){ loadAll(false); return; } resetData(); renderAll(); loadAll(true); });
+function fromHere(){
+  if(busy) return;
+  if(!pos || pos.sim){ renderStatus('Position GPS inconnue : impossible de recalculer d\'ici.'); return; }
+  S.from = pos.lat.toFixed(5)+', '+pos.lon.toFixed(5); S.via = ''; saveS(); resetData(); loadAll(true);
+}
+$('bHere').addEventListener('click', () => { closeSettings(true); fromHere(); });
+
+/* ------------------------- démarrage ------------------------- */
+initMap(); renderHeader(); startGPS(); applyWake(); loadAll(false);
+</script>
+</body>
+</html>
