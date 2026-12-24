@@ -153,7 +153,8 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
     <div class="row"><button class="btn" id="bReload">Recalculer le trajet et les bornes</button></div>
     <div class="row"><button class="btn sec" id="bHere">Recalculer depuis ma position</button></div>
 
-    <h3>Occupation en direct (TomTom)</h3>
+    <h3>Occupation en direct</h3>
+    <p>En France, l'occupation publiée par la base nationale des bornes (data.gouv.fr) s'affiche sans clé, avec un décalage pouvant atteindre 20 à 30 minutes. Une clé TomTom ajoute d'autres bornes et des relevés plus frais.</p>
     <label for="iKey">Clé d'API TomTom</label><input type="password" id="iKey" autocomplete="off" placeholder="collez votre clé ici">
     <p>Le trajet, la clé et les bornes relevées restent dans ce navigateur (stockage local). La clé reste dans ce navigateur (stockage local) ; elle n'est envoyée qu'à api.tomtom.com. Après l'avoir saisie, touchez « Recalculer le trajet et les bornes » une fois pour associer les bornes TomTom.</p>
     <label for="iAuto">Actualisation automatique (toutes les 10 min)</label>
@@ -166,7 +167,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 
     <h3>Données</h3>
     <p id="dataInfo"></p>
-    <p>Itinéraire : OSRM (serveur de démonstration). Bornes : base embarquée issue d'<a href="https://openchargemap.org" target="_blank" rel="noopener">Open Charge Map</a> et de ses fournisseurs de données, complétée quand ils répondent par les contributeurs OpenStreetMap (Overpass) et par TomTom si une clé est saisie. Lieux : Nominatim. Les détours et heures d'arrivée sont des estimations hors trafic.</p>
+    <p>Itinéraire : OSRM (serveur de démonstration). Bornes : base nationale française des bornes (data.gouv.fr, Licence Ouverte 2.0) et <a href="https://openchargemap.org" target="_blank" rel="noopener">Open Charge Map</a> avec ses fournisseurs de données, complétée quand ils répondent par les contributeurs OpenStreetMap (Overpass) et par TomTom si une clé est saisie. Lieux : Nominatim. Les détours et heures d'arrivée sont des estimations hors trafic.</p>
     <h3>Journal technique</h3>
     <p>Trace des requêtes de cette session, utile pour diagnostiquer une liste incomplète.</p>
     <pre id="logBox" style="font-size:11px;white-space:pre-wrap;max-height:220px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:8px;margin:0"></pre>
@@ -297,14 +298,17 @@ async function fetchRoutes(places){
 
 /* ------------------------- bornes : base embarquée (Open Charge Map) ------------------------- */
 let BASE = null;
+/* Données rafraîchies par les tâches GitHub Actions du dépôt (branche « data »), lues sans passer par un serveur tiers. */
+const DATA = (() => { const m = location.hostname.match(/^([^.]+)\.github\.io$/), repo = location.pathname.split('/')[1]; return m && repo ? `https://raw.githubusercontent.com/${m[1]}/${repo}/data/` : null; })();
 async function fetchBase(){
-  if(!BASE) BASE = await fetchJSON('stations.json', {}, 2, 30000);
+  if(!BASE && DATA){ try{ BASE = await fetchJSON(DATA+'stations.json?t='+Math.floor(Date.now()/3600000), {}, 1, 30000); logEv('Base des bornes : '+BASE.src); }catch(e){ logEv('Base à jour indisponible, repli sur l\'extrait fourni avec la page'); } }
+  if(!BASE){ BASE = await fetchJSON('ocm-base.json', {}, 2, 30000); logEv('Base des bornes : '+BASE.src); }
   const cells = new Set(), key = (la,lo) => Math.floor(la*10)+':'+Math.floor(lo*10);
   for(const p of sampleRoute(3000)) for(let a=-1;a<=1;a++) for(let b=-1;b<=1;b++) cells.add(key(p[0]+a*0.1, p[1]+b*0.1));
   const out = [];
   for(const r of BASE.s){
     if(!cells.has(key(r[0], r[1]))) continue;
-    out.push({ id:'c'+r[0]+'_'+r[1], lat:r[0], lon:r[1], op:r[2], ok: r[7] ? 'tesla' : opKey(r[2]||r[3]), name:r[3], place:r[4], kw:r[5], stalls:r[6], tesla:!!r[7], tt:[] });
+    out.push({ id:'c'+r[0]+'_'+r[1], lat:r[0], lon:r[1], op:r[2], ok: r[7] ? 'tesla' : opKey(r[2]||r[3]), name:r[3], place:r[4], kw:r[5], stalls:r[6], tesla:!!r[7], sid:r[8]||'', tt:[] });
   }
   return out;
 }
@@ -436,7 +440,7 @@ async function fetchAvail(s){
       }
     }
   }
-  s.av = a; if(!s.stalls && a.t) s.stalls = a.t;
+  a.src = 'tt'; s.av = a; if(!s.stalls && a.t) s.stalls = a.t;
   return a;
 }
 
@@ -482,7 +486,7 @@ async function loadAll(force){
   try{
     const cached = lsGet(LS_DATA);
     if(!force && cached && cached.key===routeKey() && cached.routes?.length){
-      D = cached; setRoute(D.idx||0); renderAll(); fitAll(); enrichPlaces(); return;
+      D = cached; setRoute(D.idx||0); renderAll(); fitAll(); pullOcc(true); enrichPlaces(); return;
     }
     setBusy('Recherche des lieux…');
     const names = [S.from, ...(S.via.trim()?[S.via]:[]), S.to], places = [];
@@ -532,7 +536,7 @@ async function loadStations(){
     logEv('Terminé : '+D.stations.length+' bornes, sources = '+D.sources.join(' + ')+(warns.length?' ; avertissements = '+warns.join(' ; '):''));
     lsSet('bornes.v1.log', LOG.slice(-150));
     enrichPlaces();
-    if(S.ttKey) refreshAvail(false);
+    refreshAvail(true);
   }catch(e){ console.error(e); logEv('Erreur : '+(e.message||e)); busy = ''; renderAll(); renderStatus('⚠ '+(e.message||e)); }
 }
 function setRoute(i){
@@ -561,11 +565,30 @@ async function enrichPlaces(){
 }
 
 /* ------------------------- occupation ------------------------- */
+/* Occupation publiée par la base nationale française (fichier occupancy.json de la branche « data »). */
+let lastOcc = 0;
+async function pullOcc(force){
+  if(!DATA || !D || !D.stations.some(s => s.sid)) return 0;
+  if(!force && Date.now()-lastOcc < 4*60000) return 0;
+  lastOcc = Date.now();
+  let j; try{ j = await fetchJSON(DATA+'occupancy.json?t='+Math.floor(Date.now()/120000), {}, 1, 15000); }catch(e){ return 0; }
+  const ts = Date.parse(j.ts); if(!ts || Date.now()-ts > 2*3600000){ logEv('Occupation publique trop ancienne ('+j.ts+') : ignorée'); return 0; }
+  let n = 0;
+  for(const s of D.stations){
+    const o = s.sid && j.o[s.sid]; if(!o) continue;
+    if(s.av && s.av.src==='tt' && s.av.ts > ts) continue;
+    const miss = Math.max(0, (s.stalls||0) - (o[0]+o[1]+o[2]+o[3]));
+    s.av = { a:o[0], occ:o[1], unk:o[2]+miss, oos:o[3], t:o[0]+o[1]+o[2]+o[3]+miss, ts, src:'fr' }; n++;
+  }
+  logEv(`Occupation publique du ${new Date(ts).toLocaleTimeString()} : ${n} bornes renseignées`);
+  saveD(); renderList(); return n;
+}
 let lastAuto = 0, refreshing = false;
 function ahead(n){ const k = pos ? pos.km-0.5 : -1; return visible().filter(s => s.km>=k && s.tt.length).slice(0,n); }
 async function refreshAvail(auto){
   if(refreshing || !D) return;
-  if(!S.ttKey){ if(!auto){ openSettings(); renderStatus('Saisissez une clé TomTom pour l\'occupation en direct.'); } return; }
+  const pub = await pullOcc(!auto);
+  if(!S.ttKey){ if(!auto) renderStatus(pub ? '' : 'Pas d\'occupation publique disponible pour ces bornes ; une clé TomTom (⚙) peut en fournir.'); return; }
   const list = ahead(auto ? S.auto : 10).filter(s => !s.av || Date.now()-s.av.ts > (auto?8:1)*60000);
   if(!list.length){ if(!auto) renderStatus(ahead(1).length ? 'Occupation déjà à jour.' : 'Aucune borne à venir n\'a de donnée d\'occupation TomTom.'); return; }
   refreshing = true; lastAuto = Date.now();
@@ -577,7 +600,7 @@ async function refreshAvail(auto){
   refreshing = false; saveD(); renderStatus(err ? '⚠ '+err : '');
 }
 setInterval(() => {
-  if(document.visibilityState==='visible' && S.ttKey && S.auto>0 && !busy && Date.now()-lastAuto > 10*60000) refreshAvail(true);
+  if(document.visibilityState==='visible' && !busy){ if(S.ttKey && S.auto>0 && Date.now()-lastAuto > 10*60000) refreshAvail(true); else pullOcc(false); }
   renderList(true);
 }, 60000);
 
@@ -782,7 +805,7 @@ $('chips').addEventListener('click', e => {
 });
 $('list').addEventListener('click', async e => {
   const p = e.target.closest('[data-av]');
-  if(p){ const s = byId(p.dataset.av); if(s && S.ttKey && s.tt.length){ p.textContent = '…'; try{ await fetchAvail(s); saveD(); }catch(err){ renderStatus('⚠ '+ttErr(err)); } updateItem(s); } return; }
+  if(p){ const s = byId(p.dataset.av); if(s && !(S.ttKey && s.tt.length)){ await pullOcc(true); return; } if(s && S.ttKey && s.tt.length){ p.textContent = '…'; try{ await fetchAvail(s); saveD(); }catch(err){ renderStatus('⚠ '+ttErr(err)); } updateItem(s); } return; }
   if(e.target.closest('a')) return;
   if(e.target.id==='bStart'){ openSettings(); return; }
   const it = e.target.closest('.st'); if(it) select(it.dataset.id, true);

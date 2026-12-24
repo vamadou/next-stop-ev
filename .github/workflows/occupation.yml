@@ -1,0 +1,21 @@
+name: Occupation des bornes
+on:
+  schedule:
+    - cron: '7,27,47 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: branche-data
+  cancel-in-progress: false
+jobs:
+  occupation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: tools/restore.sh
+      - run: python3 tools/build_occupancy.py pub
+      - run: tools/publish.sh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
