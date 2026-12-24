@@ -166,7 +166,11 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 
     <h3>Données</h3>
     <p id="dataInfo"></p>
-    <p>Itinéraire : OSRM (serveur de démonstration). Bornes : contributeurs OpenStreetMap via Overpass, complétées par TomTom si une clé est saisie. Lieux : Nominatim. Les détours et heures d'arrivée sont des estimations hors trafic.</p>
+    <p>Itinéraire : OSRM (serveur de démonstration). Bornes : base embarquée issue d'<a href="https://openchargemap.org" target="_blank" rel="noopener">Open Charge Map</a> et de ses fournisseurs de données, complétée quand ils répondent par les contributeurs OpenStreetMap (Overpass) et par TomTom si une clé est saisie. Lieux : Nominatim. Les détours et heures d'arrivée sont des estimations hors trafic.</p>
+    <h3>Journal technique</h3>
+    <p>Trace des requêtes de cette session, utile pour diagnostiquer une liste incomplète.</p>
+    <pre id="logBox" style="font-size:11px;white-space:pre-wrap;max-height:220px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:8px;margin:0"></pre>
+    <button class="btn sec" id="bCopyLog">Copier le journal</button>
   </div>
 </dialog>
 
@@ -183,6 +187,10 @@ const LS_SET = 'bornes.v1.settings', LS_DATA = 'bornes.v1.data', LS_TT = 'bornes
 const HPC = ['tesla','ionity','fastned','electra'];
 
 const $ = id => document.getElementById(id);
+const LOG = (() => { try{ return JSON.parse(localStorage.getItem('bornes.v1.log')) || [] }catch(e){ return [] } })(); window.nsLog = LOG;
+if(LOG.length) LOG.push('--- nouvelle ouverture de la page ---');
+function logEv(m){ LOG.push(new Date().toTimeString().slice(0,8)+' '+m); if(LOG.length>400) LOG.shift(); }
+const hostOf = u => u.startsWith('http') ? new URL(u).host : 'fichier local';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function lsGet(k){ try{ return JSON.parse(localStorage.getItem(k)) }catch(e){ return null } }
@@ -251,12 +259,20 @@ async function fetchJSON(url, opts={}, tries=2, timeout=70000){
   for(let n=0;n<tries;n++){
     const ac = new AbortController(), to = setTimeout(()=>ac.abort(), timeout);
     try{
+      const t0 = Date.now(), host = hostOf(url);
       const r = await fetch(url, Object.assign({signal:ac.signal}, opts));
+      if(r.ok){
+        const tx = await r.text(); clearTimeout(to); let j;
+        try{ j = JSON.parse(tx); }
+        catch(e){ logEv(`${host} → réponse illisible en ${Date.now()-t0} ms : ${tx.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').slice(-120)}`); const x = new Error('réponse illisible'); x.logged = 1; throw x; }
+        logEv(`${host} → OK en ${Date.now()-t0} ms`+(j.elements?` (${j.elements.length} éléments)`:j.results?` (${j.results.length} résultats)`:j.routes?` (${j.routes.length} itinéraire(s))`:''));
+        return j;
+      }
       clearTimeout(to);
-      if(r.ok) return await r.json();
+      logEv(`${host} → HTTP ${r.status} en ${Date.now()-t0} ms`);
       err = new Error('HTTP '+r.status); err.status = r.status;
       if(r.status===400||r.status===401||r.status===403) break;
-    }catch(e){ clearTimeout(to); err = e; }
+    }catch(e){ clearTimeout(to); if(!e.logged) logEv(`${hostOf(url)} → ${e.name==='AbortError'?'délai dépassé':'erreur réseau'}`); err = e; }
     if(n<tries-1) await sleep(2500*(n+1));
   }
   throw err;
@@ -277,6 +293,20 @@ async function fetchRoutes(places){
   if(j.code!=='Ok' || !j.routes?.length) throw new Error('Itinéraire introuvable');
   return j.routes.map(r => ({ d:r.distance, t:r.duration,
     flat: r.geometry.coordinates.flatMap(c => [ Math.round(c[1]*1e5)/1e5, Math.round(c[0]*1e5)/1e5 ]) }));
+}
+
+/* ------------------------- bornes : base embarquée (Open Charge Map) ------------------------- */
+let BASE = null;
+async function fetchBase(){
+  if(!BASE) BASE = await fetchJSON('stations.json', {}, 2, 30000);
+  const cells = new Set(), key = (la,lo) => Math.floor(la*10)+':'+Math.floor(lo*10);
+  for(const p of sampleRoute(3000)) for(let a=-1;a<=1;a++) for(let b=-1;b<=1;b++) cells.add(key(p[0]+a*0.1, p[1]+b*0.1));
+  const out = [];
+  for(const r of BASE.s){
+    if(!cells.has(key(r[0], r[1]))) continue;
+    out.push({ id:'c'+r[0]+'_'+r[1], lat:r[0], lon:r[1], op:r[2], ok: r[7] ? 'tesla' : opKey(r[2]||r[3]), name:r[3], place:r[4], kw:r[5], stalls:r[6], tesla:!!r[7], tt:[] });
+  }
+  return out;
 }
 
 /* ------------------------- bornes : OpenStreetMap ------------------------- */
@@ -321,16 +351,16 @@ async function fetchOSM(){
   const n = Math.ceil((line.length-1)/per);
   let ep = 0;
   for(let c=0;c<n;c++){
-    setBusy(`Bornes OpenStreetMap… tronçon ${c+1}/${n} (peut prendre 1 à 2 min par tronçon)`);
+    setBusy(`Complément OpenStreetMap… tronçon ${c+1}/${n}`);
     const seg = line.slice(c*per, c*per+per+1);
     if(seg.length<2) break;
-    const q = `[out:json][timeout:90];nwr["amenity"="charging_station"](around:${Math.round(S.corridor*1000)},${seg.map(p=>p[0].toFixed(4)+','+p[1].toFixed(4)).join(',')});out center tags;`;
+    const q = `[out:json][timeout:40];nwr["amenity"="charging_station"](around:${Math.round(S.corridor*1000)},${seg.map(p=>p[0].toFixed(4)+','+p[1].toFixed(4)).join(',')});out center tags;`;
     let j = null, lastErr;
     for(let k=0;k<OVERPASS.length && !j;k++){
-      try{ j = await fetchJSON(OVERPASS[(ep+k)%OVERPASS.length], {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'data='+encodeURIComponent(q)}, 1, 125000); ep = (ep+k)%OVERPASS.length; }
+      try{ j = await fetchJSON(OVERPASS[(ep+k)%OVERPASS.length], {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'data='+encodeURIComponent(q)}, 1, 45000); ep = (ep+k)%OVERPASS.length; }
       catch(e){ lastErr = e; }
     }
-    if(!j){ missed++; console.warn('Overpass', lastErr); continue; }
+    if(!j){ missed++; if(c===1 && missed===2){ missed = n; logEv('OpenStreetMap : abandon, aucun serveur Overpass ne répond'); break; } continue; }
     for(const el of j.elements||[]){ const s = parseOSM(el); if(s) out.set(s.id, s); }
     await sleep(700);
   }
@@ -386,7 +416,7 @@ function mergeTT(osm, tts){
     }
     if(best){
       for(const id of t.tt) if(!best.tt.includes(id)) best.tt.push(id);
-      if(!best.kw) best.kw = t.kw; if(!best.op) { best.op = t.op; best.ok = t.ok; }
+      if(!best.kw) best.kw = t.kw; if(!best.stalls) best.stalls = t.stalls; if(!best.op) { best.op = t.op; best.ok = t.ok; }
       if(!best.place) best.place = t.place; if(!best.name) best.name = t.name;
     } else osm.push(t);
   }
@@ -433,6 +463,7 @@ async function computeDetours(list){
     }
     await sleep(1100);
   }
+  logEv(`Détours : ${done}/${list.length} calculés`);
   return done;
 }
 
@@ -451,7 +482,7 @@ async function loadAll(force){
   try{
     const cached = lsGet(LS_DATA);
     if(!force && cached && cached.key===routeKey() && cached.routes?.length){
-      D = cached; setRoute(D.idx||0); renderAll(); fitAll(); if(D.partial) renderStatus('⚠ Liste de bornes incomplète — relancez ⚙ → Recalculer'); enrichPlaces(); return;
+      D = cached; setRoute(D.idx||0); renderAll(); fitAll(); enrichPlaces(); return;
     }
     setBusy('Recherche des lieux…');
     const names = [S.from, ...(S.via.trim()?[S.via]:[]), S.to], places = [];
@@ -459,33 +490,50 @@ async function loadAll(force){
     setBusy('Calcul de l\'itinéraire…');
     const routes = await fetchRoutes(places);
     D = { key:routeKey(), places, routes, idx:0, stations:[], ts:Date.now() };
+    logEv(`Itinéraire : ${Math.round(routes[0].d/1000)} km, ${routes[0].flat.length/2} points`);
     setRoute(0); renderAll(); fitAll();
     await loadStations();
   }catch(e){
-    console.error(e); busy = ''; renderStatus('⚠ '+(e.message||e));
+    console.error(e); logEv('Erreur : '+(e.message||e)); busy = ''; renderStatus('⚠ '+(e.message||e));
     if(!D) $('list').innerHTML = `<div class="empty">Impossible de charger le trajet.<br>${esc(e.message||e)}<br><br>Vérifiez la connexion puis touchez ⚙ → Recalculer.</div>`;
   }
 }
+function keepPower(s){ return s.kw>=150 || (!s.kw && (HPC.includes(s.ok) || S.unknownPower)); }
+/* Ajoute une liste de bornes à D.stations : fusion des doublons, projection sur l'itinéraire, filtre du couloir. */
+function integrate(list, label){
+  const before = D.stations.length;
+  const st = mergeTT(D.stations, list.filter(keepPower));
+  for(const s of st) if(s.km==null){ const p = project(s.lat, s.lon); s.km = p.km; s.off = p.off; }
+  D.stations = st.filter(s => s.off <= S.corridor+0.3).sort((a,b)=>a.km-b.km);
+  logEv(`${label} : ${list.length} candidates, +${D.stations.length-before} ajoutées (total ${D.stations.length})`);
+  renderAll();
+}
 async function loadStations(){
-  let warn = '';
+  const warns = []; D.stations = []; D.sources = [];
   try{
-    const osm = await fetchOSM();
-    let st = cluster(osm.list);
-    if(osm.missed) warn = osm.missed===osm.n ? 'OpenStreetMap (Overpass) ne répond pas' : `OpenStreetMap incomplet (${osm.missed} tronçon${osm.missed>1?'s':''} sur ${osm.n} sans réponse) — relancez « Recalculer » plus tard`;
+    try{ integrate(cluster(await fetchBase(), 80), 'Base embarquée'); D.sources.push('base embarquée'); }
+    catch(e){ warns.push('base embarquée illisible'); logEv('Base embarquée : '+(e.message||e)); }
+    await computeDetours(D.stations.filter(s => s.dMin==null));
+    saveD(); renderAll();
+    try{
+      const osm = await fetchOSM();
+      if(osm.missed===osm.n) warns.push('complément OpenStreetMap indisponible');
+      else { integrate(cluster(osm.list), 'OpenStreetMap'); D.sources.push('OpenStreetMap'); if(osm.missed) warns.push(`complément OpenStreetMap partiel (${osm.n-osm.missed}/${osm.n} tronçons)`); }
+    }catch(e){ warns.push('complément OpenStreetMap indisponible'); }
     if(S.ttKey){
-      try{ st = mergeTT(st, await fetchTomTom()); }
-      catch(e){ warn = (warn?warn+' ; ':'')+ttErr(e)+' — bornes OpenStreetMap seules'; }
+      try{ integrate(await fetchTomTom(), 'TomTom'); D.sources.push('TomTom'); }
+      catch(e){ warns.push(ttErr(e)); logEv('TomTom : '+ttErr(e)); }
     }
-    st = st.filter(s => s.kw>=150 || (!s.kw && (HPC.includes(s.ok) || S.unknownPower)));
-    for(const s of st){ const p = project(s.lat, s.lon); s.km = p.km; s.off = p.off; }
-    st = st.filter(s => s.off <= S.corridor+0.3).sort((a,b)=>a.km-b.km);
-    D.stations = st; D.ts = Date.now(); renderAll();
-    const n = await computeDetours(st);
-    if(!n && st.length) warn = warn || 'détours non calculés (serveur OSRM indisponible) — tri par distance à l\'axe';
-    D.partial = !!osm.missed; saveD(); busy = ''; renderAll(); renderStatus(warn ? '⚠ '+warn : '');
+    const todo = D.stations.filter(s => s.dMin==null);
+    if(todo.length) await computeDetours(todo);
+    if(D.stations.length && !D.stations.some(s => s.dMin!=null)) warns.push('détours non calculés (serveur OSRM indisponible)');
+    if(!D.stations.length) warns.unshift('aucune source de bornes n\'a répondu');
+    D.ts = Date.now(); saveD(); busy = ''; renderAll(); renderStatus(warns.length ? '⚠ '+warns.join(' ; ') : '');
+    logEv('Terminé : '+D.stations.length+' bornes, sources = '+D.sources.join(' + ')+(warns.length?' ; avertissements = '+warns.join(' ; '):''));
+    lsSet('bornes.v1.log', LOG.slice(-150));
     enrichPlaces();
     if(S.ttKey) refreshAvail(false);
-  }catch(e){ console.error(e); busy = ''; renderAll(); renderStatus('⚠ '+(e.message||e)); }
+  }catch(e){ console.error(e); logEv('Erreur : '+(e.message||e)); busy = ''; renderAll(); renderStatus('⚠ '+(e.message||e)); }
 }
 function setRoute(i){
   D.idx = i; R = buildRoute(D.routes[i]);
@@ -749,7 +797,8 @@ function openSettings(){
   $('iFrom').value = S.from; $('iVia').value = S.via; $('iTo').value = S.to; $('iCor').value = S.corridor; $('iDet').value = S.maxDetour;
   $('iUnk').checked = S.unknownPower; $('iKey').value = S.ttKey; $('iAuto').value = S.auto; $('iSim').checked = S.sim; $('iWake').checked = S.wake;
   const c = lsGet(LS_TT); $('ttCount').textContent = 'Requêtes TomTom envoyées ce mois-ci depuis cet appareil : '+(c && c.m===new Date().toISOString().slice(0,7) ? c.n : 0)+'.';
-  $('dataInfo').textContent = D ? `${D.stations.length} bornes en mémoire, relevées le ${new Date(D.ts).toLocaleString()}.` : 'Aucune donnée en mémoire.';
+  $('dataInfo').textContent = D ? `${D.stations.length} bornes en mémoire (${(D.sources||[]).join(' + ')||'sources non enregistrées'}), relevées le ${new Date(D.ts).toLocaleString()}.${BASE?' '+BASE.src+'.':''}` : 'Aucune donnée en mémoire.';
+  $('logBox').textContent = LOG.join('\n') || 'Aucune requête pour l\'instant.';
   $('dlg').showModal();
 }
 function readSettings(){
@@ -760,6 +809,7 @@ function readSettings(){
 }
 function closeSettings(noLoad){ readSettings(); $('dlg').close(); if(!S.sim && pos?.sim) pos = null; renderAll(); if(noLoad!==true && !D && !busy && S.from && S.to) loadAll(false); }
 $('bSet').addEventListener('click', openSettings);
+$('bCopyLog').addEventListener('click', async e => { try{ await navigator.clipboard.writeText(LOG.join('\n')); e.target.textContent = 'Journal copié'; }catch(err){ const r = document.createRange(); r.selectNodeContents($('logBox')); const g = getSelection(); g.removeAllRanges(); g.addRange(r); e.target.textContent = 'Sélectionné : copiez-le'; } });
 $('bClose').addEventListener('click', closeSettings);
 $('dlg').addEventListener('cancel', e => { e.preventDefault(); closeSettings(); });
 function resetData(){ D = null; R = null; markers.forEach(m=>m.remove()); markers.clear(); selId = null; }
