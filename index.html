@@ -3,185 +3,191 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#14479a">
+<meta name="theme-color" content="#0c1014">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Next Stop EV — bornes rapides sur mon trajet</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <style>
-/* Parti pris : la signalisation autoroutière. Bleu des panneaux, chiffres condensés, la prochaine borne en panneau. */
+/* Parti pris : écran de navigation de nuit. La carte occupe tout l'écran, l'interface flotte dessus, un seul accent vert « volt ». */
 :root{
-  --sign:#14479a; --sign-2:#0f3a80; --on-sign:#ffffff;
-  --bg:#e9edf1; --card:#ffffff; --ink:#151b22; --mute:#5b6673; --line:#d3d9e0; --chip:#f3f5f7;
-  --accent:#14479a; --ok:#1c9150; --mid:#d98200; --bad:#cf3434; --unk:#aeb7c1;
-  --disp:"Barlow Semi Condensed","Barlow",system-ui,sans-serif;
-}
-@media (prefers-color-scheme:dark){:root{
-  --bg:#171b20; --card:#21272e; --ink:#f0f3f6; --mute:#9aa6b2; --line:#333c46; --chip:#2a323b;
-  --accent:#8db6ff; --ok:#3fbf78; --mid:#f2a531; --bad:#ff6b6b; --unk:#5d6873;
-}
-.leaflet-tile{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9)}
-.leaflet-container{background:#171b20}
+  --bg:#0c1014; --surf:#141a20; --surf2:#1d252d; --line:#2a343e; --ink:#f2f5f7; --mute:#96a3af;
+  --volt:#35e08a; --on-volt:#06281a; --ok:#35e08a; --mid:#ffb020; --bad:#ff5d5d; --unk:#4b5762; --me:#4c9bff;
+  --glass:rgba(20,26,32,.84); --sheet-h:54dvh; --top-h:118px;
 }
 *{box-sizing:border-box}
-html,body{height:100%;margin:0}
-body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);
-  font:15px/1.35 "Barlow",system-ui,-apple-system,"Segoe UI",sans-serif;
-  padding:0 env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+html,body{height:100%;margin:0;overflow:hidden}
+body{background:var(--bg);color:var(--ink);font:15px/1.35 "Outfit",system-ui,-apple-system,"Segoe UI",sans-serif}
+body[data-view=map]{--sheet-h:252px}
+body[data-view=list]{--sheet-h:calc(100dvh - var(--top-h) - env(safe-area-inset-top))}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer}
-a{color:var(--accent)}
+a{color:var(--volt)}
 svg.i{width:1.15em;height:1.15em;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-.2em}
-:focus-visible{outline:3px solid #f2a531;outline-offset:2px}
+:focus-visible{outline:2px solid var(--volt);outline-offset:2px}
 
-/* ---------- bandeau ---------- */
-header{background:var(--sign);color:var(--on-sign);padding:calc(8px + env(safe-area-inset-top)) 12px 10px}
-.top{display:flex;align-items:center;gap:10px}
+#map{position:fixed;inset:0;z-index:0;background:var(--bg)}
+.leaflet-container{background:var(--bg);font-family:inherit}
+.osm-dark .leaflet-tile{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6)}
+.leaflet-bottom{bottom:var(--sheet-h);transition:bottom .28s ease}
+.leaflet-control-attribution{background:rgba(12,16,20,.7)!important;color:#8793a0!important;font-size:10px;border-radius:8px 0 0 0}
+.leaflet-control-attribution a{color:#a9b5c0!important}
+
+/* ---------- barre flottante ---------- */
+#topbar{position:fixed;z-index:500;top:calc(10px + env(safe-area-inset-top));left:calc(10px + env(safe-area-inset-left));right:calc(10px + env(safe-area-inset-right));
+  display:flex;align-items:center;gap:10px;padding:9px 9px 9px 15px;border-radius:20px;background:var(--glass);
+  -webkit-backdrop-filter:blur(16px) saturate(1.3);backdrop-filter:blur(16px) saturate(1.3);border:1px solid rgba(255,255,255,.07);box-shadow:0 8px 28px rgba(0,0,0,.45)}
 .brand{flex:1;min-width:0}
-.brand small{display:block;font-size:11.5px;font-weight:500;opacity:.8;letter-spacing:.02em}
-.brand h1{font:700 21px/1.1 var(--disp);margin:1px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.rest{font:700 15px var(--disp);white-space:nowrap;text-align:right}
-.rest small{display:block;font:500 11.5px "Barlow",sans-serif;opacity:.8}
-.ib{border:1.5px solid rgba(255,255,255,.55);background:transparent;color:#fff;border-radius:10px;width:40px;height:40px;font-size:17px;display:grid;place-items:center;padding:0}
+.brand small{display:flex;align-items:center;gap:5px;font-size:11.5px;font-weight:500;color:var(--volt)}
+.brand small svg{width:11px;height:11px}
+.brand h1{font-size:18px;font-weight:600;line-height:1.15;margin:1px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rest{font-size:17px;font-weight:600;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+.rest small{display:block;font-size:11.5px;font-weight:400;color:var(--mute)}
+.ib{border:0;background:rgba(255,255,255,.08);color:var(--ink);border-radius:14px;width:42px;height:42px;font-size:18px;display:grid;place-items:center;padding:0;flex:none}
 .ib:active{background:rgba(255,255,255,.18)}
-.chips{display:flex;gap:6px;margin-top:10px;overflow-x:auto;scrollbar-width:none}
-.chips::-webkit-scrollbar{display:none}
-.chip{border:1.5px solid rgba(255,255,255,.4);background:transparent;color:#fff;border-radius:8px;padding:5px 11px;font-size:13.5px;font-weight:500;white-space:nowrap;display:inline-flex;gap:5px;align-items:center}
-.chip[aria-pressed=true]{background:#fff;border-color:#fff;color:var(--sign);font-weight:600}
-.seg{display:inline-flex;flex:none}
-.seg .chip{border-radius:0;margin-left:-1.5px}
-.seg .chip:first-child{border-radius:8px 0 0 8px;margin-left:0}
-.seg .chip:last-child{border-radius:0 8px 8px 0}
-#statusbar{background:var(--card);border-bottom:1px solid var(--line);padding:6px 12px}
-#status{font-size:13px;color:var(--mute);min-height:18px}
-#status b{color:var(--ink);font-weight:600}
-#status .warn{color:var(--mid);font-weight:500}
-#status button{border:0;background:none;color:var(--accent);padding:0 0 0 6px;text-decoration:underline;font-size:13px}
-#simrow{display:none;align-items:center;gap:8px;margin-top:5px;font-size:13px;color:var(--mute)}
-#simrow input{flex:1;accent-color:var(--sign)}
-body.sim #simrow{display:flex}
+.ib.spin svg{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#chips{position:fixed;z-index:500;top:calc(78px + env(safe-area-inset-top));left:0;right:0;display:flex;gap:7px;padding:0 calc(10px + env(safe-area-inset-right)) 0 calc(10px + env(safe-area-inset-left));overflow-x:auto;scrollbar-width:none}
+#chips::-webkit-scrollbar{display:none}
+.chip{border:1px solid rgba(255,255,255,.08);background:var(--glass);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);color:var(--ink);border-radius:99px;padding:7px 13px;font-size:13.5px;font-weight:500;white-space:nowrap;display:inline-flex;gap:6px;align-items:center;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+.chip[aria-pressed=true]{background:var(--volt);border-color:var(--volt);color:var(--on-volt);font-weight:600}
+#bCenter{position:fixed;z-index:450;right:calc(12px + env(safe-area-inset-right));bottom:calc(var(--sheet-h) + 14px);transition:bottom .28s ease;width:48px;height:48px;border-radius:50%;background:var(--glass);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.08);box-shadow:0 6px 20px rgba(0,0,0,.5);color:var(--me);font-size:20px}
 
-/* ---------- carte + liste ---------- */
-#main{flex:1;min-height:0;display:flex;flex-direction:column}
-#map{flex:0 0 38%;min-height:0;z-index:0}
-#list{flex:1;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;padding:10px 10px calc(18px + env(safe-area-inset-bottom))}
-body[data-view=map] #list{display:none}
-body[data-view=map] #map{flex:1}
-body[data-view=list] #map{display:none}
+/* ---------- panneau coulissant ---------- */
+#sheet{position:fixed;z-index:480;left:0;right:0;bottom:0;height:var(--sheet-h);transition:height .28s ease;display:flex;flex-direction:column;
+  background:var(--surf);border-radius:24px 24px 0 0;box-shadow:0 -10px 40px rgba(0,0,0,.55);border-top:1px solid rgba(255,255,255,.07)}
+#sheet.drag{transition:none}
+#grab{flex:none;padding:8px 16px 8px;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+#grab::before{content:"";display:block;width:42px;height:5px;border-radius:3px;background:#46525d;margin:0 auto 9px}
+#status{font-size:13px;color:var(--mute);min-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#status b{color:var(--ink);font-weight:600}
+#status .warn{color:var(--mid)}
+#status button{border:0;background:none;color:var(--volt);padding:0 0 0 6px;text-decoration:underline;font-size:13px}
+#simrow{display:none;align-items:center;gap:8px;margin-top:6px;font-size:13px;color:var(--mute)}
+#simrow input{flex:1;accent-color:var(--volt)}
+body.sim #simrow{display:flex}
+#list{flex:1;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:2px 12px calc(18px + env(safe-area-inset-bottom))}
+
 @media (min-width:900px){
-  #main{flex-direction:row}
-  #map{flex:1;order:2}
-  #list{flex:0 0 440px}
-  body[data-view=map] #map,body[data-view=list] #list{flex:1}
+  :root{--sheet-h:0px}
+  body[data-view]{--sheet-h:0px}
+  #topbar{right:auto;width:430px}
+  #chips{right:auto;width:450px}
+  #sheet{left:10px;right:auto;width:430px;top:128px;bottom:10px;height:auto;border-radius:24px;border:1px solid rgba(255,255,255,.07)}
+  #grab{cursor:default}
+  #grab::before{display:none}
+  #bCenter{bottom:18px}
 }
 
-/* une borne = une ligne de panneau : pastille du réseau, nom, distance à droite */
-.st{display:grid;grid-template-columns:44px 1fr auto;column-gap:11px;background:var(--card);border-radius:12px;padding:11px 12px 9px;margin-bottom:8px;border:1px solid var(--line)}
-.st.sel{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
-.st.past{opacity:.5}
-.bdg{width:44px;height:44px;border-radius:11px;display:grid;place-items:center;font:700 17px var(--disp);letter-spacing:.01em;background:var(--b,#66717d);color:var(--f,#fff);grid-row:span 2}
+/* ---------- une borne ---------- */
+.st{display:grid;grid-template-columns:46px 1fr auto;column-gap:12px;background:var(--surf2);border-radius:18px;padding:13px 14px 10px;margin-bottom:9px;border:1.5px solid transparent}
+.st.sel{border-color:var(--me)}
+.st.past{opacity:.45}
+.st .lbl{grid-column:1 / -1;font-size:12.5px;font-weight:600;color:var(--volt);margin-bottom:9px;display:flex;align-items:center;gap:6px}
+.st .lbl::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--volt);box-shadow:0 0 0 4px rgba(53,224,138,.22)}
+.bdg{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;font-size:16px;font-weight:700;background:var(--b,#5a6672);color:var(--f,#fff);grid-row:span 2;overflow:hidden}
 .bdg svg{width:22px;height:22px}
-.nm{grid-column:2;font-weight:600;font-size:16px;line-height:1.2;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bdg img,.mk img{width:100%;height:100%;object-fit:contain;background:#fff;padding:14%}
+.nm{grid-column:2;font-weight:600;font-size:16.5px;line-height:1.2;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;align-self:end}
 .sub{grid-column:2;color:var(--mute);font-size:13.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dist{grid-column:3;grid-row:span 2;text-align:right;font:700 24px/1 var(--disp);font-variant-numeric:tabular-nums;white-space:nowrap;align-self:center}
-.dist small{font:600 13px var(--disp);margin-left:2px}
-.dist .eta{display:block;font:500 12.5px "Barlow",sans-serif;color:var(--mute);margin-top:4px}
-.facts{grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:9px}
-.tag{display:inline-flex;align-items:center;gap:4px;background:var(--chip);border-radius:7px;padding:3px 8px;font-size:13px;font-weight:500;white-space:nowrap}
-.tag.kw{font-weight:700}
+.dist{grid-column:3;grid-row:span 2;text-align:right;font-size:25px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap;align-self:center}
+.dist small{font-size:13px;font-weight:500;margin-left:3px;color:var(--mute)}
+.dist .eta{display:block;font-size:12.5px;font-weight:400;color:var(--mute);margin-top:5px}
+.facts{grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:11px}
+.tag{display:inline-flex;align-items:center;gap:5px;background:rgba(255,255,255,.07);border-radius:99px;padding:4px 10px;font-size:13px;font-weight:500;white-space:nowrap}
+.tag.kw{font-weight:600}
+.tag.kw svg{color:var(--volt);width:12px;height:12px}
 .tag.far{color:var(--mid)}
-.occ{display:inline-flex;align-items:center;gap:7px;border:0;background:var(--chip);border-radius:7px;padding:3px 8px;font-size:13px;font-weight:600;white-space:nowrap}
-.occ .bar{display:flex;width:54px;height:9px;border-radius:5px;overflow:hidden;background:var(--unk)}
+.occ{display:inline-flex;align-items:center;gap:8px;border:0;background:rgba(255,255,255,.07);color:var(--ink);border-radius:99px;padding:4px 10px;font-size:13px;font-weight:600;white-space:nowrap}
+.occ .bar{display:flex;width:50px;height:8px;border-radius:4px;overflow:hidden;background:var(--unk)}
 .occ .bar i{display:block;height:100%}
 .occ .bar .f{background:var(--ok)} .occ .bar .o{background:var(--bad)}
 .occ small{font-weight:400;color:var(--mute)}
 .occ.none{font-weight:500;color:var(--mute)}
-.acts{grid-column:1 / -1;display:flex;gap:4px;justify-content:flex-end;margin-top:6px}
-.acts a{display:inline-flex;gap:5px;align-items:center;font-size:13.5px;font-weight:500;padding:5px 8px;text-decoration:none;border-radius:8px}
-.acts a:active{background:var(--chip)}
+.acts{grid-column:1 / -1;display:flex;gap:6px;justify-content:flex-end;margin-top:8px}
+.acts a{display:inline-flex;gap:6px;align-items:center;font-size:13.5px;font-weight:500;padding:6px 10px;text-decoration:none;border-radius:99px;color:var(--ink)}
+.acts a svg{color:var(--mute)}
+.acts a:active{background:rgba(255,255,255,.1)}
 
-/* la prochaine borne : un panneau autoroutier */
-.st.next{background:var(--sign);color:#fff;border:0;padding:15px 15px 11px;box-shadow:inset 0 0 0 3px var(--sign),inset 0 0 0 5px #fff;border-radius:14px;margin-bottom:12px}
-.st .lbl{grid-column:1 / -1;font-size:13px;font-weight:500;opacity:.85;margin-bottom:8px}
-.st.next .bdg{box-shadow:0 0 0 2px #fff}
-.st.next .nm{font:700 20px/1.15 var(--disp)}
-.st.next .sub,.st.next .dist .eta,.st.next .occ small{color:rgba(255,255,255,.82)}
-.st.next .dist{font-size:40px}
-.st.next .dist small{font-size:17px}
-.st.next .tag,.st.next .occ{background:rgba(255,255,255,.16);color:#fff}
-.st.next .occ .bar{background:rgba(255,255,255,.35)}
-.st.next .acts a{color:#fff}
-.st.next.sel{box-shadow:inset 0 0 0 3px var(--sign),inset 0 0 0 5px #fff,0 0 0 3px #f2a531}
+/* la prochaine borne */
+.st.next{background:linear-gradient(160deg,#17322a 0%,#1d252d 62%);border-color:rgba(53,224,138,.45);padding:14px 15px 12px;margin-bottom:12px}
+.st.next.sel{border-color:var(--volt)}
+.st.next .nm{font-size:19px}
+.st.next .dist{font-size:44px;font-weight:700;color:var(--volt);letter-spacing:-.01em}
+.st.next .dist small{font-size:16px;color:var(--volt)}
+.st.next .acts{justify-content:stretch}
+.st.next .acts a{flex:1;justify-content:center;background:rgba(255,255,255,.08);padding:10px}
+.st.next .acts a.go{background:var(--volt);color:var(--on-volt);font-weight:600}
+.st.next .acts a.go svg{color:var(--on-volt)}
 
 .note{color:var(--mute);font-size:13px;padding:8px 4px}
-.empty{color:var(--mute);text-align:center;padding:34px 18px;font-size:15px}
-.empty .big{width:64px;height:64px;border-radius:16px;background:var(--sign);color:#fff;display:grid;place-items:center;margin:0 auto 14px}
-.empty .big svg{width:34px;height:34px}
+.empty{color:var(--mute);text-align:center;padding:26px 18px;font-size:15px}
+.empty .big{width:62px;height:62px;border-radius:50%;background:rgba(53,224,138,.14);color:var(--volt);display:grid;place-items:center;margin:0 auto 14px}
+.empty .big svg{width:30px;height:30px}
 
-/* marqueurs */
-.mk{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;font:700 12.5px var(--disp);background:var(--b,#66717d);color:var(--f,#fff);box-shadow:0 0 0 2px #fff,0 1px 5px rgba(0,0,0,.45)}
+/* ---------- marqueurs ---------- */
+.mk{position:relative;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;background:var(--b,#5a6672);color:var(--f,#fff);box-shadow:0 0 0 2px #0c1014,0 2px 8px rgba(0,0,0,.6);overflow:visible}
+.mk img{border-radius:50%}
 .mk svg{width:15px;height:15px}
-.mk.ok{box-shadow:0 0 0 3px var(--ok),0 1px 5px rgba(0,0,0,.45)}
-.mk.mid{box-shadow:0 0 0 3px var(--mid),0 1px 5px rgba(0,0,0,.45)}
-.mk.bad{box-shadow:0 0 0 3px var(--bad),0 1px 5px rgba(0,0,0,.45)}
-.mk.sel{transform:scale(1.3)}
-.me{width:20px;height:20px;border-radius:50%;background:#1a73e8;border:3px solid #fff;box-shadow:0 0 0 2px #1a73e8,0 1px 6px rgba(0,0,0,.5)}
-.leaflet-popup-content{font:14px/1.4 "Barlow",system-ui,sans-serif;margin:11px 13px}
+.mk::after{content:"";position:absolute;right:-3px;top:-3px;width:11px;height:11px;border-radius:50%;border:2px solid #0c1014;display:none}
+.mk.ok::after{display:block;background:var(--ok)} .mk.mid::after{display:block;background:var(--mid)} .mk.bad::after{display:block;background:var(--bad)}
+.mk.sel{transform:scale(1.35);box-shadow:0 0 0 3px var(--me),0 2px 10px rgba(0,0,0,.7)}
+.me{width:20px;height:20px;border-radius:50%;background:var(--me);border:3px solid #fff;box-shadow:0 0 0 0 rgba(76,155,255,.55);animation:pulse 2.4s ease-out infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(76,155,255,.55)}100%{box-shadow:0 0 0 18px rgba(76,155,255,0)}}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--surf2);color:var(--ink);box-shadow:0 8px 28px rgba(0,0,0,.6)}
+.leaflet-popup-content-wrapper{border-radius:16px}
+.leaflet-popup-content{font:14px/1.4 "Outfit",system-ui,sans-serif;margin:12px 14px}
 .leaflet-popup-content b{font-weight:600}
+.leaflet-container a.leaflet-popup-close-button{color:var(--mute)}
 
 /* ---------- réglages ---------- */
-dialog{border:0;border-radius:16px;background:var(--card);color:var(--ink);padding:0;width:min(520px,94vw);max-height:90vh}
-dialog::backdrop{background:rgba(8,20,40,.6)}
-.dh{display:flex;align-items:center;padding:12px 14px;background:var(--sign);color:#fff;position:sticky;top:0;z-index:1}
-.dh h2{font:700 19px var(--disp);margin:0;flex:1}
-.db{padding:6px 16px 18px}
-.db h3{font:700 16px var(--disp);margin:20px 0 4px}
-.db label{display:block;font-size:13.5px;color:var(--mute);margin:9px 0 3px}
-.db input[type=text],.db input[type=password],.db select{width:100%;padding:10px 11px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg)}
+dialog{border:1px solid rgba(255,255,255,.08);border-radius:24px;background:var(--surf);color:var(--ink);padding:0;width:min(520px,94vw);max-height:88dvh}
+dialog::backdrop{background:rgba(4,8,12,.7);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.dh{display:flex;align-items:center;padding:12px 12px 12px 18px;background:var(--surf);position:sticky;top:0;z-index:1;border-bottom:1px solid var(--line)}
+.dh h2{font-size:18px;font-weight:600;margin:0;flex:1}
+.db{padding:4px 18px 20px}
+.db h3{font-size:15.5px;font-weight:600;margin:22px 0 4px;color:var(--volt)}
+.db label{display:block;font-size:13.5px;color:var(--mute);margin:10px 0 4px}
+.db input[type=text],.db input[type=password],.db select{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink)}
 .db .row{display:flex;gap:8px;align-items:center}
 .db .row>*{flex:1}
-.db .chk{display:flex;gap:9px;align-items:center;margin:10px 0;color:var(--ink);font-size:15px}
-.db .chk input{width:19px;height:19px;flex:none;accent-color:var(--sign)}
+.db .chk{display:flex;gap:10px;align-items:center;margin:11px 0;color:var(--ink);font-size:15px}
+.db .chk input{width:19px;height:19px;flex:none;accent-color:var(--volt)}
 .db p{font-size:13px;color:var(--mute);margin:6px 0}
-.btn{border:1.5px solid var(--sign);background:var(--sign);color:#fff;border-radius:10px;padding:10px 13px;margin-top:10px;font-weight:600}
-.btn.sec{background:none;color:var(--accent);border-color:var(--line)}
+.db pre{color:var(--mute)}
+.btn{border:0;background:var(--volt);color:var(--on-volt);border-radius:14px;padding:12px 14px;margin-top:10px;font-weight:600}
+.btn.sec{background:rgba(255,255,255,.08);color:var(--ink)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body data-view="mix">
 
-<header>
-  <div class="top">
-    <div class="brand"><small>Next Stop EV</small><h1 id="title">Mon trajet</h1></div>
-    <div class="rest" id="rest"></div>
-    <button class="ib" id="bAvail" title="Actualiser l'occupation" aria-label="Actualiser l'occupation"><svg class="i" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.5L20 16"/><path d="M20 20v-4h-4"/></svg></button>
-    <button class="ib" id="bSet" title="Réglages" aria-label="Réglages"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/></svg></button>
-  </div>
-  <div class="chips" id="chips">
-    <span class="seg">
-      <button class="chip" data-view="mix">Mixte</button>
-      <button class="chip" data-view="map">Carte</button>
-      <button class="chip" data-view="list">Liste</button>
-    </span>
-    <button class="chip" data-f="teslaOnly">Tesla seul</button>
-    <button class="chip" data-f="kw250">250 kW et plus</button>
-    <button class="chip" data-f="hidePassed">Masquer les dépassées</button>
-    <button class="chip" id="bCenter"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>Recentrer</button>
-    <span id="alts" style="display:contents"></span>
-  </div>
-</header>
-<div id="statusbar">
-  <div id="status">Chargement…</div>
-  <div id="simrow"><span id="simlbl">Position simulée</span><input type="range" id="sim" min="0" max="100" step="1" value="0"></div>
-</div>
+<div id="map"></div>
 
-<div id="main">
-  <div id="map"></div>
-  <div id="list"></div>
+<div id="topbar">
+  <div class="brand"><small><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 2 5 13.5h5.2L9 22l9-12h-5.4z"/></svg>Next Stop EV</small><h1 id="title">Mon trajet</h1></div>
+  <div class="rest" id="rest"></div>
+  <button class="ib" id="bAvail" title="Actualiser l'occupation" aria-label="Actualiser l'occupation"><svg class="i" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.500-4.500L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.500 4.500L20 16"/><path d="M20 20v-4h-4"/></svg></button>
+  <button class="ib" id="bSet" title="Réglages" aria-label="Réglages"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/></svg></button>
 </div>
+<div id="chips">
+  <button class="chip" data-f="teslaOnly">Tesla seul</button>
+  <button class="chip" data-f="kw250">250 kW et plus</button>
+  <button class="chip" data-f="hidePassed">Masquer les dépassées</button>
+  <span id="alts" style="display:contents"></span>
+</div>
+<button id="bCenter" title="Recentrer sur ma position" aria-label="Recentrer sur ma position"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg></button>
+
+<section id="sheet" aria-label="Bornes sur le trajet">
+  <div id="grab">
+    <div id="status">Chargement…</div>
+    <div id="simrow"><span id="simlbl">Position simulée</span><input type="range" id="sim" min="0" max="100" step="1" value="0"></div>
+  </div>
+  <div id="list"></div>
+</section>
 
 <dialog id="dlg">
   <div class="dh"><h2>Réglages</h2><button class="ib" id="bClose" aria-label="Fermer"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
@@ -202,7 +208,9 @@ dialog::backdrop{background:rgba(8,20,40,.6)}
     <p>En France, l'occupation publiée par la base nationale des bornes (data.gouv.fr) s'affiche sans clé, avec un décalage pouvant atteindre 20 à 30 minutes. Une clé TomTom ajoute d'autres bornes et des relevés plus frais.</p>
     <label for="iKey">Clé d'API TomTom</label><input type="password" id="iKey" autocomplete="off" placeholder="collez votre clé ici">
     <p>Le trajet, la clé et les bornes relevées restent dans ce navigateur (stockage local). La clé reste dans ce navigateur (stockage local) ; elle n'est envoyée qu'à api.tomtom.com. Après l'avoir saisie, touchez « Recalculer le trajet et les bornes » une fois pour associer les bornes TomTom.</p>
-    <label for="iAuto">Actualisation automatique (toutes les 10 min)</label>
+    <label for="iTok">Jeton GitHub pour lancer un relevé depuis l'appli (facultatif)</label><input type="password" id="iTok" autocomplete="off" placeholder="github_pat_…">
+    <p>Avec ce jeton, le bouton d'actualisation demande à GitHub un nouveau relevé de l'occupation française, puis l'affiche dès qu'il est prêt (environ une minute). Créez un jeton « fine-grained » limité à ce dépôt, avec la permission Actions en lecture et écriture. Il reste dans ce navigateur et n'est envoyé qu'à api.github.com.</p>
+    <label for="iAuto">Actualisation automatique TomTom (toutes les 10 min)</label>
     <select id="iAuto"><option value="0">Désactivée (manuel uniquement)</option><option value="3">3 prochaines bornes</option><option value="5">5 prochaines bornes</option><option value="10">10 prochaines bornes</option></select>
     <p id="ttCount"></p>
 
@@ -245,7 +253,7 @@ function lsSet(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); return tru
 const S = Object.assign({
   from:'', via:'', to:'', corridor:3, maxDetour:10,
   teslaOnly:false, kw250:false, hidePassed:true, unknownPower:false,
-  ttKey:'', auto:5, view:'mix', sim:false, wake:false
+  ttKey:'', ghTok:'', auto:5, view:'mix', sim:false, wake:false
 }, lsGet(LS_SET) || {});
 const saveS = () => lsSet(LS_SET, S);
 
@@ -611,13 +619,38 @@ async function enrichPlaces(){
 
 /* ------------------------- occupation ------------------------- */
 /* Occupation publiée par la base nationale française (fichier occupancy.json de la branche « data »). */
+const GH = (() => { const m = location.hostname.match(/^([^.]+)\.github\.io$/), repo = location.pathname.split('/')[1]; return m && repo ? `https://api.github.com/repos/${m[1]}/${repo}` : null; })();
+const ghHead = extra => Object.assign({ 'Authorization':'Bearer '+S.ghTok, 'X-GitHub-Api-Version':'2022-11-28' }, extra);
+/* Lit occupancy.json : par l'API GitHub si un jeton est saisi (sans délai de cache), sinon par le fichier public (cache d'environ 5 min). */
+async function readOcc(){
+  if(GH && S.ghTok){ try{ return await fetchJSON(GH+'/contents/occupancy.json?ref=data&t='+Date.now(), { headers:ghHead({'Accept':'application/vnd.github.raw+json'}) }, 1, 15000); }catch(e){ if(e.status===401||e.status===403) logEv('Jeton GitHub refusé pour la lecture'); } }
+  return await fetchJSON(DATA+'occupancy.json?t='+Math.floor(Date.now()/120000), {}, 1, 15000);
+}
+let asking = false, occTs = 0;
+/* Demande un nouveau relevé à GitHub Actions puis attend sa publication. */
+async function askFresh(){
+  if(!GH || !S.ghTok || asking) return false;
+  if(occTs && Date.now()-occTs < 3*60000){ renderStatus('Relevé de moins de 3 min : inutile d\'en demander un autre.'); return false; }
+  asking = true; $('bAvail').classList.add('spin');
+  try{
+    const r = await fetch(GH+'/actions/workflows/occupation.yml/dispatches', { method:'POST', headers:ghHead({'Accept':'application/vnd.github+json','Content-Type':'application/json'}), body:JSON.stringify({ref:'main'}) });
+    logEv('Demande de relevé à GitHub → HTTP '+r.status);
+    if(r.status!==204){ renderStatus('⚠ '+(r.status===401||r.status===403||r.status===404 ? 'Jeton GitHub refusé : vérifiez qu\'il donne la permission Actions (lecture et écriture) sur ce dépôt.' : 'GitHub a refusé la demande (HTTP '+r.status+').')); return false; }
+    renderStatus('Nouveau relevé demandé, environ une minute…');
+    const before = occTs;
+    for(let i=0;i<14;i++){ await sleep(i<2?15000:10000); lastOcc = 0; await pullOcc(true); if(occTs > before){ renderStatus(''); return true; } }
+    renderStatus('⚠ Le relevé demandé n\'est pas encore publié ; réessayez dans une minute.');
+  }catch(e){ logEv('Demande de relevé : '+(e.message||e)); renderStatus('⚠ GitHub injoignable.'); }
+  finally{ asking = false; $('bAvail').classList.remove('spin'); }
+  return false;
+}
 let lastOcc = 0;
 async function pullOcc(force){
   if(!DATA || !D || !D.stations.some(s => s.sid)) return 0;
   if(!force && Date.now()-lastOcc < 4*60000) return 0;
   lastOcc = Date.now();
-  let j; try{ j = await fetchJSON(DATA+'occupancy.json?t='+Math.floor(Date.now()/120000), {}, 1, 15000); }catch(e){ return 0; }
-  const ts = Date.parse(j.ts); if(!ts || Date.now()-ts > 2*3600000){ logEv('Occupation publique trop ancienne ('+j.ts+') : ignorée'); return 0; }
+  let j; try{ j = await readOcc(); }catch(e){ return 0; }
+  const ts = Date.parse(j.ts); if(ts) occTs = ts; if(!ts || Date.now()-ts > 2*3600000){ logEv('Occupation publique trop ancienne ('+j.ts+') : ignorée'); return 0; }
   let n = 0;
   for(const s of D.stations){
     const o = s.sid && j.o[s.sid]; if(!o) continue;
@@ -632,8 +665,9 @@ let lastAuto = 0, refreshing = false;
 function ahead(n){ const k = pos ? pos.km-0.5 : -1; return visible().filter(s => s.km>=k && s.tt.length).slice(0,n); }
 async function refreshAvail(auto){
   if(refreshing || !D) return;
+  if(!auto && S.ghTok && GH){ askFresh(); }
   const pub = await pullOcc(!auto);
-  if(!S.ttKey){ if(!auto) renderStatus(pub ? '' : 'Pas d\'occupation publique disponible pour ces bornes ; une clé TomTom (⚙) peut en fournir.'); return; }
+  if(!S.ttKey){ if(!auto) if(!asking) renderStatus(pub ? '' : 'Pas d\'occupation publique disponible pour ces bornes.'); return; }
   const list = ahead(auto ? S.auto : 10).filter(s => !s.av || Date.now()-s.av.ts > (auto?8:1)*60000);
   if(!list.length){ if(!auto) renderStatus(ahead(1).length ? 'Occupation déjà à jour.' : 'Aucune borne à venir n\'a de donnée d\'occupation TomTom.'); return; }
   refreshing = true; lastAuto = Date.now();
@@ -711,7 +745,10 @@ function netOf(s){
   let h = 0; for(const c of label) h = (h*31 + c.charCodeAt(0)) % 360;
   return [label || 'Borne rapide', ini ? ini[0].toUpperCase()+ini.slice(1) : '', label ? `hsl(${h} 42% 38%)` : '#66717d', '#fff'];
 }
-const badge = (s, cls) => { const n = netOf(s); return `<span class="${cls}" style="--b:${n[2]};--f:${n[3]}">${n[1] ? esc(n[1]) : BOLT}</span>`; };
+/* Logos facultatifs : fichiers déposés dans le dossier icons/ du dépôt et déclarés dans icons/icons.json ({"tesla":"tesla.svg", …}). */
+let ICONS = {};
+fetch('icons/icons.json').then(r => r.ok ? r.json() : {}).then(j => { ICONS = j || {}; if(Object.keys(ICONS).length){ logEv('Icônes fournies : '+Object.keys(ICONS).join(', ')); markers.forEach(m => m.remove()); markers.clear(); renderList(); } }).catch(() => {});
+const badge = (s, cls) => { const f = ICONS[s.tesla ? 'tesla' : s.ok]; if(f) return `<span class="${cls}"><img src="icons/${encodeURI(f)}" alt=""></span>`; const n = netOf(s); return `<span class="${cls}" style="--b:${n[2]};--f:${n[3]}">${n[1] ? esc(n[1]) : BOLT}</span>`; };
 const IC = {
   pin:'<svg class="i" viewBox="0 0 24 24"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0C18.500 15 12 21 12 21z"/><circle cx="12" cy="10" r="2.3"/></svg>',
   go:'<svg class="i" viewBox="0 0 24 24"><path d="M4 11.5 20 4l-7.500 16-2-6.500z"/></svg>',
@@ -760,8 +797,8 @@ function itemHTML(s, next){
     <div class="nm">${esc(title(s))}</div>
     <div class="dist">${d}<small>${u}</small><span class="eta">${e}</span></div>
     <div class="sub">${esc(subtitle(s))}</div>
-    <div class="facts"><span class="tag kw">${s.kw ? s.kw+' kW' : 'kW ?'}</span>${s.stalls ? `<span class="tag">${IC.plug}${s.stalls}</span>` : ''}${detourTag(s)}${availPill(s)}</div>
-    <div class="acts"><a href="${gmPlace(s)}" target="_blank" rel="noopener">${IC.pin}Fiche Maps</a><a href="${gmDir(s)}" target="_blank" rel="noopener">${IC.go}Y aller</a></div>
+    <div class="facts"><span class="tag kw">${BOLT}${s.kw ? s.kw+' kW' : 'kW ?'}</span>${s.stalls ? `<span class="tag">${IC.plug}${s.stalls}</span>` : ''}${detourTag(s)}${availPill(s)}</div>
+    <div class="acts"><a href="${gmPlace(s)}" target="_blank" rel="noopener">${IC.pin}Fiche Maps</a><a class="go" href="${gmDir(s)}" target="_blank" rel="noopener">${IC.go}Y aller</a></div>
   </div>`;
 }
 let lastListAt = 0, lastListKm = -1;
@@ -792,7 +829,7 @@ function renderHeader(){
   }
   document.querySelectorAll('#chips [data-view]').forEach(b => b.setAttribute('aria-pressed', b.dataset.view===S.view));
   document.querySelectorAll('#chips [data-f]').forEach(b => b.setAttribute('aria-pressed', !!S[b.dataset.f]));
-  document.body.dataset.view = S.view;
+  document.body.dataset.view = S.view || 'mix';
   document.body.classList.toggle('sim', !!S.sim);
   $('alts').innerHTML = D && D.routes.length>1 ? D.routes.map((r,i)=>`<button class="chip" data-alt="${i}" aria-pressed="${i===D.idx}">Itinéraire ${i+1}, ${Math.round(r.d/1000)} km</button>`).join('') : '';
 }
@@ -819,16 +856,22 @@ function renderAll(){ renderHeader(); renderStatus(); renderList(); }
 
 /* ------------------------- carte ------------------------- */
 function initMap(){
-  map = L.map('map', { preferCanvas:true, zoomControl:false }).setView([47.5, 6], 5);
-  L.control.zoom({position:'bottomright'}).addTo(map);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom:19, attribution:'© contributeurs <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
+  map = L.map('map', { zoomControl:false, attributionControl:false }).setView([47.5, 6], 5);
+  L.control.attribution({ position:'bottomleft', prefix:false }).addTo(map);
+  const osm = () => { $('map').classList.add('osm-dark'); L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom:19, attribution:'© contributeurs <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map); };
+  const dark = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom:20, subdomains:'abcd', attribution:'© contributeurs <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a>' });
+  let failed = 0, loaded = 0;
+  dark.on('tileload', () => loaded++);
+  dark.on('tileerror', () => { if(++failed===4 && !loaded){ logEv('Fond de carte sombre indisponible : repli sur OpenStreetMap'); map.removeLayer(dark); osm(); } });
+  dark.addTo(map);
   markerLayer = L.layerGroup().addTo(map);
 }
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 function drawRoute(){
-  if(routeLine) routeLine.remove(); if(pastLine) pastLine.remove();
-  routeLine = L.polyline(R.pts, { color:'#1a73e8', weight:5, opacity:.8 }).addTo(map);
-  pastLine = L.polyline([], { color:'#8a949f', weight:5, opacity:.95 }).addTo(map);
+  if(routeLine) routeLine.remove(); if(pastLine) pastLine.remove(); if(window._casing) window._casing.remove();
+  window._casing = L.polyline(R.pts, { color:'#06281a', weight:9, opacity:.9, interactive:false }).addTo(map);
+  routeLine = L.polyline(R.pts, { color:'#35e08a', weight:4.500, opacity:.95, interactive:false }).addTo(map);
+  pastLine = L.polyline([], { color:'#55616c', weight:5, opacity:1, interactive:false }).addTo(map);
   drawMe();
 }
 function drawMe(){
@@ -839,7 +882,7 @@ function drawMe(){
 }
 function markerIcon(s){
   const sel = s.id===selId;
-  return L.divIcon({ className:'', html: badge(s, 'mk '+occState(s)+(sel?' sel':'')), iconSize:[30,30], iconAnchor:[15,15], popupAnchor:[0,-14] });
+  return L.divIcon({ className:'', html: badge(s, 'mk '+occState(s)+(sel?' sel':'')), iconSize:[32,32], iconAnchor:[16,16], popupAnchor:[0,-16] });
 }
 function popupHTML(s){
   const [d,u,e] = distTxt(s);
@@ -870,28 +913,51 @@ function select(id, fromList){
   const el = document.querySelector(`.st[data-id="${CSS.escape(id)}"]`);
   if(el){ el.classList.add('sel'); if(!fromList) el.scrollIntoView({block:'nearest'}); }
   if(fromList){
-    if(S.view==='list'){ S.view = 'mix'; saveS(); renderHeader(); map.invalidateSize(); }
-    map.setView([s.lat,s.lon], Math.max(map.getZoom(), 12));
+    if(S.view==='list') setView('mix');
+    focusOn([s.lat,s.lon], Math.max(map.getZoom(), 12));
     markers.get(id)?.openPopup();
   }
 }
-function fitAll(){ if(routeLine) map.fitBounds(routeLine.getBounds(), {padding:[20,20]}); }
+const mobile = () => window.innerWidth < 900;
+function pads(){
+  const sh = mobile() ? $('sheet').offsetHeight : 0;
+  return { paddingTopLeft:[mobile()?30:470, mobile()?140:40], paddingBottomRight:[30, sh+30] };
+}
+function focusOn(ll, zoom){
+  map.setView(ll, zoom, { animate:false });
+  if(mobile()) map.panBy([0, ($('sheet').offsetHeight-120)/2], { animate:false }); else map.panBy([-225, 0], { animate:false });
+}
+function fitAll(){ if(routeLine) map.fitBounds(routeLine.getBounds(), pads()); }
 function recenter(){
   if(!R) return;
   if(!pos || pos.off>5){ fitAll(); return; }
-  const next = visible().filter(s => s.km>=pos.km).slice(0,4);
+  const next = visible().filter(s => s.km>=pos.km).slice(0,3);
   const b = L.latLngBounds([[pos.lat,pos.lon]]); next.forEach(s => b.extend([s.lat,s.lon]));
-  if(next.length) map.fitBounds(b, {padding:[40,40], maxZoom:12}); else map.setView([pos.lat,pos.lon], 11);
+  if(next.length) map.fitBounds(b, Object.assign({maxZoom:13}, pads())); else focusOn([pos.lat,pos.lon], 11);
 }
+function setView(v){ S.view = v; saveS(); document.body.dataset.view = v; }
+
+/* Panneau coulissant : trois hauteurs (aperçu, moitié, plein écran), au doigt ou au clic sur la poignée. */
+(() => {
+  const order = ['map','mix','list'], g = $('grab'), sh = $('sheet'); let y0 = null, h0 = 0, moved = false;
+  g.addEventListener('pointerdown', e => { if(!mobile() || e.target.closest('button,input')) return; y0 = e.clientY; h0 = sh.offsetHeight; moved = false; sh.classList.add('drag'); g.setPointerCapture(e.pointerId); });
+  g.addEventListener('pointermove', e => { if(y0==null) return; const d = y0-e.clientY; if(Math.abs(d)>6) moved = true; sh.style.height = Math.max(120, Math.min(window.innerHeight-90, h0+d))+'px'; });
+  const end = e => {
+    if(y0==null) return; const d = y0-e.clientY; y0 = null; sh.classList.remove('drag'); sh.style.height = '';
+    let i = order.indexOf(S.view); if(i<0) i = 1;
+    if(!moved) i = i===0 ? 1 : i===1 ? 0 : 1; else if(d>40) i = Math.min(2, i+(d>window.innerHeight*0.38?2:1)); else if(d<-40) i = Math.max(0, i-(d<-window.innerHeight*0.38?2:1));
+    setView(order[i]);
+  };
+  g.addEventListener('pointerup', end); g.addEventListener('pointercancel', end);
+})();
 
 /* ------------------------- interactions ------------------------- */
 $('chips').addEventListener('click', e => {
   const b = e.target.closest('button'); if(!b) return;
-  if(b.dataset.view){ S.view = b.dataset.view; saveS(); renderHeader(); setTimeout(()=>map.invalidateSize(), 50); }
-  else if(b.dataset.f){ S[b.dataset.f] = !S[b.dataset.f]; saveS(); renderAll(); }
-  else if(b.id==='bCenter'){ if(S.view==='list'){ S.view='mix'; saveS(); renderHeader(); map.invalidateSize(); } recenter(); }
+  if(b.dataset.f){ S[b.dataset.f] = !S[b.dataset.f]; saveS(); renderAll(); }
   else if(b.dataset.alt!==undefined && !busy){ const i = +b.dataset.alt; if(i!==D.idx){ setRoute(i); D.stations = []; markers.forEach(m=>m.remove()); markers.clear(); renderAll(); fitAll(); loadStations(); } }
 });
+$('bCenter').addEventListener('click', () => { if(S.view==='list') setView('mix'); setTimeout(recenter, S.view==='list'?300:0); });
 $('list').addEventListener('click', async e => {
   const p = e.target.closest('[data-av]');
   if(p){ const s = byId(p.dataset.av); if(s && !(S.ttKey && s.tt.length)){ await pullOcc(true); return; } if(s && S.ttKey && s.tt.length){ p.textContent = '…'; try{ await fetchAvail(s); saveD(); }catch(err){ renderStatus('⚠ '+ttErr(err)); } updateItem(s); } return; }
@@ -907,7 +973,7 @@ $('sim').addEventListener('input', e => {
 });
 function openSettings(){
   $('iFrom').value = S.from; $('iVia').value = S.via; $('iTo').value = S.to; $('iCor').value = S.corridor; $('iDet').value = S.maxDetour;
-  $('iUnk').checked = S.unknownPower; $('iKey').value = S.ttKey; $('iAuto').value = S.auto; $('iSim').checked = S.sim; $('iWake').checked = S.wake;
+  $('iUnk').checked = S.unknownPower; $('iKey').value = S.ttKey; $('iTok').value = S.ghTok; $('iAuto').value = S.auto; $('iSim').checked = S.sim; $('iWake').checked = S.wake;
   const c = lsGet(LS_TT); $('ttCount').textContent = 'Requêtes TomTom envoyées ce mois-ci depuis cet appareil : '+(c && c.m===new Date().toISOString().slice(0,7) ? c.n : 0)+'.';
   $('dataInfo').textContent = D ? `${D.stations.length} bornes en mémoire (${(D.sources||[]).join(' + ')||'sources non enregistrées'}), relevées le ${new Date(D.ts).toLocaleString()}.${BASE?' '+BASE.src+'.':''}` : 'Aucune donnée en mémoire.';
   $('logBox').textContent = LOG.join('\n') || 'Aucune requête pour l\'instant.';
@@ -916,7 +982,7 @@ function openSettings(){
 function readSettings(){
   S.from = $('iFrom').value.trim() || S.from; S.via = $('iVia').value.trim(); S.to = $('iTo').value.trim() || S.to;
   S.corridor = +$('iCor').value; S.maxDetour = +$('iDet').value; S.unknownPower = $('iUnk').checked;
-  S.ttKey = $('iKey').value.trim(); S.auto = +$('iAuto').value; S.sim = $('iSim').checked; S.wake = $('iWake').checked;
+  S.ttKey = $('iKey').value.trim(); S.ghTok = $('iTok').value.trim(); S.auto = +$('iAuto').value; S.sim = $('iSim').checked; S.wake = $('iWake').checked;
   saveS(); applyWake();
 }
 function closeSettings(noLoad){ readSettings(); $('dlg').close(); if(!S.sim && pos?.sim) pos = null; renderAll(); if(noLoad!==true && !D && !busy && S.from && S.to) loadAll(false); }
