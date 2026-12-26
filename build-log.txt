@@ -1,0 +1,7 @@
+2026-12-26 08:41:40 UTC Extrait Open Charge Map : 8501 sites (Open Charge Map (export ocm-export du 22 avril 2026))
+2026-12-26 08:41:43 UTC Téléchargé https://www.data.gouv.fr/api/1/datasets/r/4ca78c71-4ea4-475d-bd3a-d4aef88f7bf8 : 132.9 Mo
+2026-12-26 08:41:43 UTC IRVE statique : 49 colonnes : nom_amenageur, siren_amenageur, contact_amenageur, nom_operateur, contact_operateur, telephone_operateur, nom_enseigne, id_station_itinerance, id_station_local, nom_station, implantation_station, adresse_station, code_insee_commune, coordonneesXY, nbre_pdc, id_pdc_itinerance, id_pdc_local, puissance_nominale, prise_type_ef, prise_type_2, prise_type_combo_ccs, prise_type_chademo, prise_type_autre, gratuit, paiement_acte, paiement_cb, paiement_autre, tarification, condition_acces, reservation, horaires, accessibilite_pmr, restriction_gabarit, station_deux_roues, raccordement, num_pdl, date_mise_en_service, observations, date_maj, cable_t2_attache, consolidated_longitude, consolidated_latitude, consolidated_is_lon_lat_correct, datagouv_dataset_id, datagouv_resource_id, dataset_title, datagouv_organization_or_owner, datagouv_last_modified, deduplication_status
+2026-12-26 08:41:45 UTC IRVE statique : 184553 lignes lues, 31749 points de charge CCS/Tesla ≥ 150 kW
+2026-12-26 08:41:45 UTC IRVE : 5933 sites, dont 285 Tesla
+2026-12-26 08:41:45 UTC Open Charge Map : 6257 sites ajoutés, 2244 doublons de la base IRVE écartés
+2026-12-26 08:41:45 UTC stations.json : 12190 sites ; pdc_map.json : 31749 points de charge
