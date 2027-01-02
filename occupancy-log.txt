@@ -1,0 +1,3 @@
+2027-01-02 15:51:49 UTC Téléchargé https://www.data.gouv.fr/api/1/datasets/r/89185b1f-f958-4c5b-9282-399a66ecee97 : 10.6 Mo
+2027-01-02 15:51:49 UTC IRVE dynamique : colonnes : id_pdc_itinerance, etat_pdc, occupation_pdc, horodatage, etat_prise_type_2, etat_prise_type_combo_ccs, etat_prise_type_chademo, etat_prise_type_ef
+2027-01-02 15:51:50 UTC IRVE dynamique : 144275 lignes, 28827 points de charge suivis sur 31893, 5365 sites, 7783 relevés de plus de 3 h
